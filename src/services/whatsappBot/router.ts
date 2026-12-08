@@ -2453,7 +2453,8 @@ export function formatSummary(state: BotState, quote: Quote) {
  * PALABRA CLAVE DEL NEGOCIO: el dueño no quiere cobrar dentro del chat. Manda el link, y el cliente
  * avisa escribiendo *pagado*; ahí el bot consulta PayPhone de verdad (ver la regla R7:pago_*).
  */
-const PAID_KEYWORD_HINT = "Cuando lo hayas pagado, escríbeme *pagado* y verifico el pago al instante ✅";
+// El pago se confirma solo al terminar en el link; "pagado" es el respaldo si el cliente cierra la página antes.
+const PAID_KEYWORD_HINT = "Apenas pagues, el pedido entra solo a la cocina y te llega la confirmación al correo ✅ Después vuelve aquí y escríbeme *pagado* para darte el seguimiento";
 
 /** Efectivo con delivery: el motorizado cobra el TOTAL (subtotal + envío). Se le dice cuánto. */
 function cashToDriver(total: number) {
