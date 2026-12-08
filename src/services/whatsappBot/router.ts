@@ -277,7 +277,7 @@ export interface BotDeps {
   pickupBranches(near?: { lat: number; lng: number }): Promise<BranchOption[]>;
   branchStatus(branchId: string): Promise<{ open: boolean; message?: string; branchName?: string; nextOpening?: OpeningWindow | null }>;
   quote(state: BotState): Promise<Quote | null>;
-  createOrder(state: BotState): Promise<{ ok: true; orderNumber: string; total: number; paymentLink?: string } | { ok: false; message: string }>;
+  createOrder(state: BotState): Promise<{ ok: true; orderNumber: string; total: number; paymentLink?: string; invoiceLink?: string } | { ok: false; message: string }>;
   /**
    * El cliente escribio *pagado*: se CONSULTA el estado real del pago en PayPhone y, si esta
    * cobrado, se cierra el pedido (cocina, Picker con CARD, correo). Nunca se le cree al cliente.
@@ -1358,14 +1358,8 @@ async function applyExtraction(state: BotState, message: string, extraction: Ext
     state.billingPreference = "final_consumer";
     changed = true;
   }
-  if (state.billingPreference === "invoice" && extraction.billingDocNumber) {
-    state.billingDocNumber = extraction.billingDocNumber;
-    changed = true;
-  }
-  if (extraction.billingName && state.billingPreference === "invoice") {
-    state.billingName = titleCaseName(extraction.billingName);
-    changed = true;
-  }
+  // Cédula/RUC y razón social NO se toman del chat (política de WhatsApp: no pedir números de identidad):
+  // el cliente los llena en el link de factura que se manda al crear el pedido.
   if (extraction.notes) {
     state.notes = [state.notes, extraction.notes].filter(Boolean).join(". ");
     changed = true;
@@ -1457,7 +1451,6 @@ async function applyExtraction(state: BotState, message: string, extraction: Ext
   if (state.paymentMethod && state.paymentMethod !== before.paymentMethod && state.stage !== "payment") acks.push(state.paymentMethod === "cash" ? "efectivo" : "tarjeta");
   if (state.customerName && state.customerName !== before.customerName && state.stage !== "name") acks.push(`a nombre de ${state.customerName}`);
   if (state.customerEmail && state.customerEmail !== before.customerEmail && state.stage !== "email") acks.push(state.customerEmail);
-  if (state.billingDocNumber && state.billingDocNumber !== before.billingDocNumber && state.stage !== "invoice_doc") acks.push(`cédula/RUC ${state.billingDocNumber}`);
   if (acks.length) notes.push(`Anoté: ${acks.join(" · ")} ✅`);
 
   // Si el cliente cambió algo que afecta el precio del delivery, se recotiza.
@@ -1492,8 +1485,6 @@ async function applyDirectAnswer(state: BotState, message: string, deps: BotDeps
       // "tarjeta y con factura" / "efectivo, consumidor final": la factura viene en el mismo mensaje y no se pierde.
       if (wantsInvoice(message)) state.billingPreference = "invoice";
       else if (wantsFinalConsumer(message)) state.billingPreference = "final_consumer";
-      const doc = state.billingPreference === "invoice" ? extractDocNumber(message) : "";
-      if (doc) state.billingDocNumber = doc;
       await requoteForPayment(state, deps, notes);
       return true;
     }
@@ -2032,7 +2023,7 @@ async function answerFaq(state: BotState, message: string, deps: BotDeps): Promi
   if (topic === "cobertura") {
     return "Llegamos a buena parte de Guayaquil 🛵 Mándame tu ubicación desde el clip 📎 y te digo al toque si llegamos y cuánto sale el envío 📍";
   }
-  if (topic === "factura") return "Sí, hacemos factura 🧾 Al cerrar el pedido te pido la cédula o el RUC y el nombre";
+  if (topic === "factura") return "Sí, hacemos factura 🧾 Al confirmar el pedido te mando un link para que llenes tus datos (por seguridad no los pedimos por chat)";
   if (topic === "pagos") return "Puedes pagar con tarjeta 💳 (te mando un link) o en efectivo 💵 al recibirlo. Transferencias por aquí no recibimos 🙏";
   if (topic === "llamada") return `Para llamadas escríbele al ${deps.supportPhone} 👋 Por aquí yo te tomo el pedido cuando quieras`;
   return "";
@@ -2403,14 +2394,6 @@ export async function nextStep(state: BotState, deps: BotDeps): Promise<{ questi
     return { question: `¿Cómo prefieres pagar?\n1. Tarjeta 💳 (te mando un link de pago)\n2. ${cashLabel} 💵\n\nDime cómo te queda mejor 😊` };
   }
 
-  if (state.billingPreference === "invoice" && !state.billingDocNumber) {
-    state.stage = "invoice_doc";
-    return { question: "Para la factura, ¿me pasas tu cédula (10 dígitos) o RUC (13 dígitos)? 🧾" };
-  }
-  if (state.billingPreference === "invoice" && !state.billingName) {
-    state.stage = "invoice_name";
-    return { question: "¿A nombre de quién va la factura? 🧾" };
-  }
 
   const quote = await deps.quote(state);
   if (!quote) {
@@ -2454,7 +2437,7 @@ export function formatSummary(state: BotState, quote: Quote) {
       state.scheduledFor && state.scheduledLabel && `🗓️ Programado para ${state.scheduledLabel}`,
       payment,
       `A nombre de: ${state.customerName} · ${state.customerEmail}`,
-      state.billingPreference === "invoice" && `Factura: ${state.billingName} · ${state.billingDocNumber}`,
+      state.billingPreference === "invoice" && "Factura: al confirmar te mando un link para tus datos 🧾",
       state.notes && `Indicaciones: ${state.notes}`
     ),
     cashWarning.trim(),
@@ -2504,5 +2487,6 @@ async function confirmOrder(state: BotState, deps: BotDeps): Promise<TurnResult>
     : state.deliveryType === "delivery"
     ? `✅ Listo, tu pedido ${result.orderNumber} quedó confirmado por ${money(result.total)}\n\nYa lo estamos preparando 🫓 ${cashToDriver(result.total)}`
     : `✅ Listo, tu pedido ${result.orderNumber} quedó confirmado por ${money(result.total)}\n\nTe esperamos en ${state.branchName} 🏠 Pagas ${money(result.total)} en efectivo al retirar`;
-  return { state, reply, route: "checkout", intent: "orden_creada", step: "ordered", decision: "R7:orden_creada", orderNumber: result.orderNumber, paymentLink: result.paymentLink };
+  const invoice = result.invoiceLink ? `\n\n🧾 Para tu factura, llena tus datos aquí (por seguridad no los pedimos por chat):\n${result.invoiceLink}` : "";
+  return { state, reply: reply + invoice, route: "checkout", intent: "orden_creada", step: "ordered", decision: "R7:orden_creada", orderNumber: result.orderNumber, paymentLink: result.paymentLink };
 }
