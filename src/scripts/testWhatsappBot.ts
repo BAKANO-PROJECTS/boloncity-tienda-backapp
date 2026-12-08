@@ -116,7 +116,7 @@ function fakeDeps(options: FakeOptions = {}) {
     },
     createOrder: async (state) => {
       created.push(JSON.parse(JSON.stringify(state)));
-      return { ok: true, orderNumber: `ORD-0099${created.length}`, total: 12.5, paymentLink: state.paymentMethod === "card" ? "https://boloncity.com/pago/ORD-00991?email=x" : undefined };
+      return { ok: true, orderNumber: `ORD-0099${created.length}`, total: 12.5, paymentLink: state.paymentMethod === "card" ? "https://boloncity.com/pago/ORD-00991?email=x" : undefined, invoiceLink: state.billingPreference === "invoice" ? "https://boloncity.com/factura/ORD-00991?email=x" : undefined };
     },
     // PayPhone simulado: nunca se llama a la API real. `settled` cuenta los llamados efectivos para
     // comprobar que dos "pagado" seguidos no disparan dos cierres.
@@ -828,10 +828,15 @@ test("cédula con dígito verificador inválido se rechaza", async () => {
   assert.equal(extractDocNumber("0912345678"), "");
   assert.equal(extractDocNumber("0912345675"), "0912345675");
   assert.equal(extractDocNumber("0912345675001"), "0912345675001");
-  const { deps } = fakeDeps();
-  const { last, state } = await chat(deps, ["una humita con factura", "retiro", "1", "Ana", "ana@test.com", "tarjeta", "0912345678"]);
-  assert.equal(state.billingDocNumber, undefined);
-  assert.match(last.reply, /no es una cédula o RUC válido/);
+});
+
+test("factura: el bot NUNCA pide la cédula por chat (política de WhatsApp) y manda el link al crear el pedido", async () => {
+  const { deps, created } = fakeDeps();
+  const { results, last, state } = await chat(deps, ["una humita con factura", "retiro", "1", "Ana", "ana@test.com", "tarjeta", "0912345675", "confirmo"]);
+  for (const result of results) assert.doesNotMatch(result.reply, /cédula|RUC/i, `no pide identidad: ${result.reply}`);
+  assert.equal(state.billingDocNumber, undefined, "una cédula escrita en el chat no se guarda");
+  assert.equal(created[0].billingPreference, "invoice");
+  assert.match(last.reply, /factura[\s\S]*\/factura\/ORD-/);
 });
 
 test("detectores: consulta de pedido, reclamos, saludos y confirmación", async () => {
@@ -1081,9 +1086,6 @@ test("N6: razón social conserva siglas y mayúsculas del cliente", async () => 
   assert.equal(titleCaseName("rosa prueba s.a."), "Rosa Prueba S.A.");
   assert.equal(titleCaseName("comercial XYZ cia ltda"), "Comercial XYZ CIA LTDA");
   assert.equal(titleCaseName("ROSA PRUEBA"), "Rosa Prueba", "todo en mayúsculas se normaliza");
-  const { deps } = fakeDeps();
-  const { state } = await chat(deps, ["una humita con factura", "retiro", "1", "Ana", "ana@test.com", "tarjeta", "0912345675001", "Rosa Prueba SA"]);
-  assert.equal(state.billingName, "Rosa Prueba SA");
 });
 
 test("N4: un JID '@lid' se guarda como 'lid:<id>', no como teléfono", async () => {
@@ -2225,9 +2227,8 @@ test("preguntas frecuentes: horarios, dirección, envío, promos, factura y pago
   const factura = await handleTurn(createInitialState("+593999"), { message: "¿hacen factura?" }, deps);
   assert.match(factura.reply, /factura/i);
 
-  // Con factura pedida, la cédula sigue siendo la respuesta al paso (no una pregunta frecuente).
-  const { state } = await chat(deps, ["una humita con factura", "retiro", "1", "Ana", "ana@test.com", "tarjeta", "0912345675"]);
-  assert.equal(state.billingDocNumber, "0912345675");
+  assert.match(factura.reply, /link/i, "la factura va por link, no se pide la cédula por chat");
+  assert.doesNotMatch(factura.reply, /cédula|RUC/i);
 });
 
 test("una pregunta no elige forma de pago ni tipo de entrega", async () => {
@@ -2628,7 +2629,10 @@ async function simulatePurchase(sim: SimCase, index: number) {
     assert.equal(created.length, 1, "exactamente una orden");
     assert.equal(created[0].paymentMethod, sim.payment);
     assert.equal(created[0].deliveryType, sim.delivery ? "delivery" : "pickup");
-    if (sim.invoice) assert.equal(created[0].billingDocNumber, "0926687856");
+    if (sim.invoice) {
+      assert.equal(created[0].billingPreference, "invoice");
+      assert.equal(created[0].billingDocNumber, undefined, "la cédula no se pide por chat");
+    }
     // Paso final: "pagado".
     const paid = await turn({ message: "pagado" });
     assert.equal(paid.routed, "conversation");

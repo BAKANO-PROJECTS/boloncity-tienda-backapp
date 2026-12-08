@@ -28,6 +28,7 @@ import { isAvailableAt } from "../utils/productAvailability";
 import { quoteDelivery } from "../services/deliveryQuote.service";
 import { normalizePhone } from "../utils/phone";
 import { clearPickerBooking } from "../utils/pickerBooking";
+import { isValidEcuadorId } from "../services/whatsappBot/intents";
 
 function centsToDollars(value: number) {
   return value / 100;
@@ -1256,6 +1257,49 @@ export async function getOrderByNumber(req: Request, res: Response) {
   }
 
   res.json(order);
+}
+
+/**
+ * Datos de factura de un pedido, desde el link que manda el bot de WhatsApp (/factura/:orderNumber).
+ * La cédula/RUC no se pide por chat (política de WhatsApp), así que entra por aquí. Igual que el seguimiento,
+ * el correo del pedido hace de llave: sin él nadie puede tocar la factura de otro.
+ */
+export async function setOrderBilling(req: Request, res: Response) {
+  const { orderNumber } = req.params;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const email = String(body.email || "").trim().toLowerCase();
+  const docNumber = String(body.docNumber || "").replace(/\D+/g, "");
+  const name = String(body.name || "").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+  const address = String(body.address || "").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!email) {
+    res.status(400).json({ message: "Email is required" });
+    return;
+  }
+  if (!isValidEcuadorId(docNumber)) {
+    res.status(400).json({ message: "La cédula (10 dígitos) o el RUC (13 dígitos) no es válido. Revísalo." });
+    return;
+  }
+  if (name.length < 2 || name.length > 120) {
+    res.status(400).json({ message: "Escribe el nombre o la razón social de la factura." });
+    return;
+  }
+  if (address.length > 200) {
+    res.status(400).json({ message: "La dirección es muy larga." });
+    return;
+  }
+  const order = await Order.findOne({ orderNumber, customerEmail: email });
+  if (!order) {
+    res.status(404).json({ message: "Order not found" });
+    return;
+  }
+  if (order.status === "cancelled") {
+    res.status(409).json({ message: "Este pedido fue cancelado." });
+    return;
+  }
+  order.billing = { docType: docNumber.length === 13 ? "ruc" : "cedula", name, docNumber, email: order.customerEmail, address };
+  pushAudit(order, { action: "note_added", performedBy: null, performedByEmail: "customer", details: "Datos de factura agregados por el cliente desde el link" });
+  await order.save();
+  res.json({ ok: true, billing: { docType: order.billing.docType, name: order.billing.name } });
 }
 
 /**

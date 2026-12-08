@@ -589,6 +589,11 @@ function botPaymentLink(order: { orderNumber: string; customerEmail?: string }) 
   return `${getFrontendUrl()}/pago/${order.orderNumber}?email=${encodeURIComponent(order.customerEmail || "")}`;
 }
 
+/** Formulario de factura del pedido: la cédula/RUC se llena en la web, nunca por el chat (política de WhatsApp). */
+function botInvoiceLink(state: BotState, order: { orderNumber: string; customerEmail?: string }) {
+  return state.billingPreference === "invoice" ? `${getFrontendUrl()}/factura/${order.orderNumber}?email=${encodeURIComponent(order.customerEmail || "")}` : undefined;
+}
+
 async function createOrderWithLock(state: BotState) {
   const phone = toE164(state.phone);
   const now = new Date();
@@ -604,14 +609,15 @@ async function createOrderWithLock(state: BotState) {
   if (saved?.stage === "ordered" && saved.lastOrderNumber) {
     await WhatsAppSession.updateOne({ phone }, { $set: { checkoutLockUntil: null } });
     const existing: any = await Order.findOne({ orderNumber: saved.lastOrderNumber }).select("total").lean();
-    return { ok: true as const, orderNumber: saved.lastOrderNumber as string, total: (existing?.total || 0) / 100, paymentLink: saved.lastPaymentLink || undefined };
+    const invoiceLink = botInvoiceLink(state, { orderNumber: saved.lastOrderNumber, customerEmail: state.customerEmail });
+    return { ok: true as const, orderNumber: saved.lastOrderNumber as string, total: (existing?.total || 0) / 100, paymentLink: saved.lastPaymentLink || undefined, invoiceLink };
   }
   let created: { orderNumber: string; paymentLink?: string } | null = null;
   try {
     const order = await createBotOrder(state);
     const paymentLink = order.paymentMethod === "card" ? botPaymentLink(order) : undefined;
     created = { orderNumber: order.orderNumber, paymentLink };
-    return { ok: true as const, orderNumber: order.orderNumber, total: order.total / 100, paymentLink };
+    return { ok: true as const, orderNumber: order.orderNumber, total: order.total / 100, paymentLink, invoiceLink: botInvoiceLink(state, order) };
   } catch (error) {
     console.error("[whatsapp-bot] no se pudo crear la orden", error instanceof Error ? error.message : error);
     return { ok: false as const, message: error instanceof Error && error.message ? error.message : "No pude crear tu pedido 🙏 ¿Lo intentamos de nuevo?" };
