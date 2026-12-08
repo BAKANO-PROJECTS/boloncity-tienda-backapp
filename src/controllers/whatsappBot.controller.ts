@@ -1391,6 +1391,9 @@ export function statusExplanation(order: any): string {
   switch (order.status) {
     case "pending":
       if (order.paymentMethod === "card") {
+        // Tarjeta sin pagar cuya hora programada ya pasó (o con más de 24 h): no se ofrece pagarla, ya no se prepara.
+        const due = order.scheduledFor ? new Date(order.scheduledFor).getTime() : new Date(order.createdAt || Date.now()).getTime() + 86_400_000;
+        if (due < Date.now()) return `Este pedido quedó sin pagar y ya venció ⌛ No se va a preparar.\nSi quieres, armamos uno nuevo: dime qué se te antoja 🫓`;
         return `Está esperando tu pago 💳 Apenas pagues${scheduled ? `, queda programado para ${scheduled}` : ", la cocina lo empieza"}.\nPágalo aquí: ${botPaymentLink(order)}\nCuando lo pagues, escríbeme *pagado* y lo verifico ✅`;
       }
       return scheduled

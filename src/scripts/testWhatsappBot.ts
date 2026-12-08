@@ -2548,6 +2548,12 @@ test("ESTADO-2: la respuesta explica en palabras en qué va la orden REAL", asyn
   assert.match(say({ status: "ready", deliveryType: "delivery" }), /Va en camino/);
   assert.match(say({ status: "delivered", deliveryType: "delivery" }), /Entregado/);
   assert.match(say({ status: "cancelled", deliveryType: "delivery" }), /cancelado/);
+  // Tarjeta sin pagar vencida (hora programada pasada o > 24 h): sin link de pago.
+  const vencida = say({ status: "pending", paymentMethod: "card", deliveryType: "delivery", scheduledFor: new Date(Date.now() - 86_400_000) });
+  assert.match(vencida, /venció/);
+  assert.doesNotMatch(vencida, /\/pago\//);
+  assert.match(say({ status: "pending", paymentMethod: "card", deliveryType: "delivery", createdAt: new Date(Date.now() - 2 * 86_400_000) }), /venció/);
+  assert.match(say({ status: "pending", paymentMethod: "card", deliveryType: "delivery", scheduledFor: new Date(Date.now() + 86_400_000) }), /esperando tu pago/);
   // Una tarjeta sin pagar NUNCA dice que está en camino ni en cocina.
   assert.doesNotMatch(say({ status: "pending", paymentMethod: "card", deliveryType: "delivery" }), /en camino|preparando/);
 });
