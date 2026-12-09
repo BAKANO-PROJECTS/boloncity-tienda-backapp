@@ -20,6 +20,7 @@ import axios from "axios";
 import { env } from "../config/env";
 import { aiExtract, Extractor, heuristicExtract } from "../services/whatsappBot/extractor";
 import { wantsOptOut } from "../services/whatsappBot/intents";
+import { parseRequestedTime } from "../services/whatsappBot/scheduleTime";
 import { botIntro, isSafeRewrite, stripOpeningMarks } from "../services/whatsappBot/voice";
 import { parseReading } from "../services/whatsappBot/vision";
 import { claimsPaid, classifyConfirmReply, extractDocNumber, extractOrderNumber, isPlainConfirmation, isQuestion, isSmallTalk, splitItemPhrases, titleCaseName, wantsHuman, wantsTracking } from "../services/whatsappBot/intents";
@@ -1789,6 +1790,32 @@ test("PROG-03: 'prográmalo' deja el pedido para la próxima apertura y lo dice 
   assert.equal(created[0].scheduledFor, opening.at, "la orden se crea con scheduledFor");
   assert.match(confirmado.reply, /Programado para mañana/, confirmado.reply);
   assert.doesNotMatch(confirmado.reply, /Ya lo estamos preparando/, "un pedido programado no se está preparando");
+});
+
+test("PROG-HORA-1: 'prográmalo para las 8am' programa a las 08:00, no a la apertura", async () => {
+  const { deps } = fakeDeps({ closedBranches: ["b-urdesa"] });
+  const { state, last } = await chat(deps, ["una humita", "delivery", { location: { lat: -2.180796, lng: -79.874258 } }, "prográmalo para las 8am porfa"]);
+  const opening = fakeNextOpening();
+  assert.equal(state.scheduledFor, new Date(new Date(opening.at).getTime() + 60 * 60_000).toISOString());
+  assert.match(last.reply, /programado para mañana .*a las 08:00/i, last.reply);
+});
+
+test("PROG-HORA-2: la hora dicha al empezar el pedido se usa al programar", async () => {
+  const { deps } = fakeDeps({ closedBranches: ["b-urdesa"] });
+  const { last } = await chat(deps, ["una humita para mañana a las 9:30", "delivery", { location: { lat: -2.180796, lng: -79.874258 } }, "prográmalo"]);
+  assert.match(last.reply, /a las 09:30/, last.reply);
+});
+
+test("PROG-HORA-3: una hora en que el local no atiende se programa a la apertura y se le avisa", async () => {
+  const { deps } = fakeDeps({ closedBranches: ["b-urdesa"] });
+  const { state, last } = await chat(deps, ["una humita", "delivery", { location: { lat: -2.180796, lng: -79.874258 } }, "prográmalo a las 3pm"]);
+  assert.equal(state.scheduledFor, fakeNextOpening().at);
+  assert.match(last.reply, /a las 15:00 el local no atiende/, last.reply);
+  assert.equal(parseRequestedTime("a las 8am"), 480);
+  assert.equal(parseRequestedTime("para las 9 y media"), 570);
+  assert.equal(parseRequestedTime("a las 3"), 900, "sin am/pm, las 3 son de la tarde");
+  assert.equal(parseRequestedTime("12:30 pm"), 750);
+  assert.equal(parseRequestedTime("2 bolones y un café"), null, "una cantidad no es una hora");
 });
 
 test("PROG-04: 'que me lo mande la otra' cambia a la sucursal abierta y avisa el nuevo envío", async () => {
