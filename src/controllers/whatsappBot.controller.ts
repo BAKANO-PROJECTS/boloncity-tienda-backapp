@@ -27,6 +27,7 @@ import { BotDeps, BotState, BuilderBotRoute, classifyRoute, createInitialState, 
 import { settleCardPaymentByOrderNumber } from "../services/cardPaymentSettlement.service";
 import { botIntro, botName, rewriteWithVoice, stripOpeningMarks } from "../services/whatsappBot/voice";
 import { readMedia } from "../services/whatsappBot/vision";
+import { releaseFinishedOrder } from "../services/whatsappBot/staleOrder";
 
 /** Las pruebas verifican con esto que ninguna ruta interna se escape hacia BuilderBot. */
 export const botResponseRoute = publicRoute;
@@ -1024,7 +1025,8 @@ async function runTurn(body: any, options: TurnOptions = {}): Promise<TurnOutcom
       return duplicate;
     }
 
-    const previous = { ...createInitialState(phone), ...(session.state || {}), phone } as BotState;
+    // Una orden cancelada, entregada o vencida ya no ata la sesión: el siguiente mensaje arranca limpio.
+    const previous = await releaseFinishedOrder({ ...createInitialState(phone), ...(session.state || {}), phone } as BotState);
     // Contexto propio por teléfono: 30 mensajes y no más viejos que 3 días.
     const history: Array<{ role: "user" | "assistant"; content: string; createdAt: Date }> = [...(session.history || [])].filter(
       (item: any) => !item?.createdAt || Date.now() - new Date(item.createdAt).getTime() < HISTORY_MAX_AGE_MS
