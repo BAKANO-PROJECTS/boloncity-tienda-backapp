@@ -1802,6 +1802,8 @@ test("PROG-HORA-1: 'prográmalo para las 8am' programa a las 08:00, no a la aper
 
 test("PROG-HORA-2: la hora dicha al empezar el pedido se usa al programar", async () => {
   const { deps } = fakeDeps({ closedBranches: ["b-urdesa"] });
+  const oferta = await chat(deps, ["una humita para mañana a las 9:30", "delivery", { location: { lat: -2.180796, lng: -79.874258 } }]);
+  assert.match(oferta.last.reply, /\*programo\* para mañana .*a las 09:30/i, "la oferta ya dice la hora pedida");
   const { last } = await chat(deps, ["una humita para mañana a las 9:30", "delivery", { location: { lat: -2.180796, lng: -79.874258 } }, "prográmalo"]);
   assert.match(last.reply, /a las 09:30/, last.reply);
 });
