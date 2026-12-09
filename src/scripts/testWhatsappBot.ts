@@ -2207,6 +2207,17 @@ test("retiro con el local cerrado: 'dale' programa cuando es lo único ofrecido"
   assert.match(last.reply, /queda programado para/i, last.reply);
 });
 
+test("reglas: el día, la hora y el local no se pegan al nombre del producto", async () => {
+  const context = { cartNames: [] } as any;
+  const pedido = await heuristicExtract("quiero 2 bolones mixtos de verde y un cafe para retirar en Urdesa mañana a las 8am", context);
+  assert.deepEqual(pedido.items, [{ query: "bolones mixtos de verde", quantity: 2 }, { query: "cafe", quantity: 1 }]);
+  assert.equal(pedido.deliveryType, "pickup");
+  const humitas = await heuristicExtract("2 humitas para recoger en el local de La Joya a las 9:30", context);
+  assert.deepEqual(humitas.items, [{ query: "humitas", quantity: 2 }]);
+  const temprano = await heuristicExtract("un tigrillo para mañana temprano", context);
+  assert.deepEqual(temprano.items, [{ query: "tigrillo", quantity: 1 }]);
+});
+
 test("preguntas frecuentes: horarios, dirección, envío, promos, factura y pagos se responden", async () => {
   assert.equal(faqTopic("hasta que hora abren?"), "horario");
   assert.equal(faqTopic("cual es la direccion del local de urdesa"), "direccion");
