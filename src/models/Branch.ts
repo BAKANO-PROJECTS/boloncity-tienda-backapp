@@ -22,6 +22,7 @@ export interface IBranch {
   pickerStore?: IPickerStore
   payphone?: IBranchPayphone
   runfood?: IBranchRunfood
+  pcgerente?: IBranchPcgerente
   isActive: boolean
   isArchived: boolean
   createdAt?: Date
@@ -60,6 +61,14 @@ export interface IBranchRunfood {
   enabled?: boolean
   baseUrl?: string
   apiKey?: string
+}
+
+/**
+ * Enlace con PCGerente: la bodega que factura las ventas de este local. Es lo que une una encuesta
+ * de satisfacción (que trae el `idBodega` de su factura) con la sucursal del sitio.
+ */
+export interface IBranchPcgerente {
+  idBodega: number | null
 }
 
 const branchWeekdays: BranchWeekday[] = [
@@ -118,10 +127,20 @@ const branchSchema = new Schema<IBranch>(
       baseUrl: { type: String, default: '' },
       apiKey: { type: String, default: '', select: false },
     },
+    pcgerente: {
+      idBodega: { type: Number, default: null },
+    },
     isActive: { type: Boolean, default: true },
     isArchived: { type: Boolean, default: false },
   },
   { timestamps: true }
+)
+
+// Una bodega de PCGerente se enlaza con una sola sucursal. Es un índice parcial y no `sparse`: un
+// `sparse` indexa también los `null`, y dos sucursales sin enlazar chocarían entre sí.
+branchSchema.index(
+  { 'pcgerente.idBodega': 1 },
+  { unique: true, partialFilterExpression: { 'pcgerente.idBodega': { $type: 'number' } } }
 )
 
 branchSchema.pre('validate', function (next) {

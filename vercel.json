@@ -16,6 +16,10 @@
     {
       "path": "/api/carts/cron/reminders",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/surveys/cron/sync-celulares",
+      "schedule": "0 * * * *"
     }
   ]
 }
