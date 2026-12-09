@@ -970,6 +970,10 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
   // R9 · Menú / qué tienen. También el nombre suelto de una categoría ("bebidas", "jugos").
   if (wantsMenu(message) || (await isBareCategory(state, message, deps))) {
     skipIdleQuestion = await showMenu(state, message, deps, notes);
+    // "¿a qué hora abren y qué tienen de desayuno?": el menú sale igual, pero la otra pregunta también se responde
+    // (antes se perdía el horario y el cliente quedaba sin saber si podía pedir).
+    const faq = isQuestion(message) ? await answerFaq(state, message, deps) : "";
+    if (faq) notes.unshift(faq);
     return finish("R9:menu", "catalog");
   }
 
