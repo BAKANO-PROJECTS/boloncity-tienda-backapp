@@ -2224,6 +2224,11 @@ test("preguntas frecuentes: horarios, dirección, envío, promos, factura y pago
   assert.equal(horario.decision, "R9:pregunta_frecuente", horario.reply);
   assert.match(horario.reply, /\d{2}:\d{2}/, "dice horas reales");
 
+  // Horario + menú en el mismo mensaje: sale el menú y TAMBIÉN el horario (antes el horario se perdía).
+  const ambos = await handleTurn(createInitialState("+593999"), { message: "a que hora abren mañana? y que tienen de desayuno" }, deps);
+  assert.equal(ambos.decision, "R9:menu", ambos.reply);
+  assert.match(ambos.reply, /\d{2}:\d{2}/, "también responde el horario");
+
   const factura = await handleTurn(createInitialState("+593999"), { message: "¿hacen factura?" }, deps);
   assert.match(factura.reply, /factura/i);
 
