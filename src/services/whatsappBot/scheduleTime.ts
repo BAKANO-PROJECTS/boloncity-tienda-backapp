@@ -23,11 +23,12 @@ export function parseRequestedTime(message?: string): number | null {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "");
   const withMeridiem = /(?<![\d:])(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm|a\.\s?m\.?|p\.\s?m\.?|de la manana|de la tarde|de la noche)/.exec(text);
-  const afterLas = /\b(?:a|para|tipo|como a)\s+las?\s+(\d{1,2})(?:[:.](\d{2}))?(\s+y\s+media)?(?![\d:])/.exec(text);
+  const afterLas = /\b(?:a|para|tipo|como a)\s+las?\s+(\d{1,2})(?:[:.](\d{2}))?(\s+y\s+(?:media|cuarto))?(?![\d:])/.exec(text);
   const match = withMeridiem || afterLas;
   if (!match) return null;
   let hour = Number(match[1]);
-  const minute = afterLas && match === afterLas && match[3] ? 30 : Number(match[2] || 0);
+  const fraction = afterLas && match === afterLas ? match[3] || "" : "";
+  const minute = /media/.test(fraction) ? 30 : /cuarto/.test(fraction) ? 15 : Number(match[2] || 0);
   if (hour > 23 || minute > 59) return null;
   const meridiem = withMeridiem && match === withMeridiem ? match[3] : "";
   if (/^p|tarde|noche/.test(meridiem) && hour < 12) hour += 12;
