@@ -1962,7 +1962,9 @@ async function closedQuestion(
   const options: string[] = [];
   const hints: string[] = [];
   if (next) {
-    options.push(`${options.length + 1}. Te lo *programo* para ${next.label} a las ${next.opensAt} 🗓️`);
+    // Si ya dijo a qué hora lo quiere ("a las 8am") y el local atiende a esa hora, se ofrece esa hora, no la apertura.
+    const pedida = placeRequestedTime(state.requestedTime, { nextOpeningAt: next.at, opensAt: next.opensAt, closesAt: next.closesAt });
+    options.push(`${options.length + 1}. Te lo *programo* para ${next.label} a las ${pedida?.status === "ok" ? pedida.time : next.opensAt} 🗓️`);
     hints.push("*programar*");
   }
   if (alternative) {
