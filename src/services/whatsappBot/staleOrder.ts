@@ -36,6 +36,7 @@ export function releaseOrderFromState(state: BotState): BotState {
     lastPaymentLink: undefined,
     paymentConfirmed: undefined,
     notes: undefined,
+    requestedTime: undefined,
     // Igual que al arrancar un pedido nuevo en el router: no se ofrece «¿lo mismo de siempre?» con la orden cancelada.
     reorderOffered: true,
     reuseLocationOffered: false,

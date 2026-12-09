@@ -2,6 +2,7 @@ import { addToCart, CartItem, findInCart, MAX_QUANTITY, removeFromCart, setCartQ
 import { CatalogProduct, displayCategoryName, findCategory, listCategories, normalizeText, SearchResult, tokenSimilarity, meaningfulTokens } from "./catalog";
 import { asksForNearest, distinctiveLabel, negatedPhrase, pickChoice } from "./choice";
 import { Extraction, Extractor } from "./extractor";
+import { parseRequestedTime, placeRequestedTime } from "./scheduleTime";
 import {
   asksIfBot,
   claimsPaid,
@@ -188,12 +189,14 @@ export interface BotState {
   /** Última intención enviada a BuilderBot; se reusa si BuilderBot reintenta el mismo mensaje. */
   lastIntent?: Intent;
   /**
-   * PEDIDO PROGRAMADO. `scheduledFor` es el instante exacto de la próxima apertura de la sucursal
-   * (ISO con offset, el mismo formato que manda el checkout web) y `scheduledLabel` cómo se le dijo al
+   * PEDIDO PROGRAMADO. `scheduledFor` es la hora que pidió el cliente ese día ("a las 8am"), o la próxima
+   * apertura de la sucursal si no pidió hora (ISO, el mismo formato que manda el checkout web) y `scheduledLabel` cómo se le dijo al
    * cliente ("mañana miércoles 23 a las 07:00"). Se limpian si cambia la sucursal o la modalidad.
    */
   scheduledFor?: string;
   scheduledLabel?: string;
+  /** Hora que el cliente pidió para el pedido programado, en minutos desde medianoche ("a las 8am" = 480). */
+  requestedTime?: number;
   /** Sucursal que el cliente eligió a mano (la abierta que se le ofreció): manda sobre la más cercana. */
   preferredBranchId?: string;
   /** Otra sucursal ABIERTA que cubre la dirección, de la última cotización. */
@@ -568,6 +571,9 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
   const state: BotState = { ...previous, cart: [...(previous.cart || [])], choiceQueue: [...(previous.choiceQueue || [])] };
   let message = String(input.message || "").trim();
   const notes: string[] = [];
+  // "a las 8am" en cualquier mensaje del pedido: se recuerda para cuando toque programar.
+  const askedTime = parseRequestedTime(message);
+  if (askedTime != null) state.requestedTime = askedTime;
 
   // El nombre del perfil de WhatsApp solo se usa si parece un nombre ("Ana Pérez"), no "~", "💕✨" ni "{name}".
   const senderName = cleanSenderName(input.senderName);
@@ -723,6 +729,7 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
       paymentConfirmed: undefined,
       notes: undefined,
       reorderOffered: true,
+      requestedTime: undefined,
       reuseLocationOffered: false,
       deliveryType: undefined,
       branchId: undefined,
@@ -862,7 +869,7 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
 
   // R6 · Vaciar el carrito / empezar de nuevo.
   if (wantsClearCart(message)) {
-    Object.assign(state, { cart: [], pendingChoice: null, choiceQueue: [], stage: "idle" });
+    Object.assign(state, { cart: [], pendingChoice: null, choiceQueue: [], stage: "idle", requestedTime: undefined });
     clearSchedule(state);
     notes.push("Listo, borré tu pedido 🧹 Empezamos de cero");
     return finish("R6:vaciar_carrito");
@@ -2063,9 +2070,13 @@ async function handleClosedReply(state: BotState, message: string, deps: BotDeps
       // en retiro el "otro local" no se imprime como opción, así que un sí es un sí a programar.
       (!asksNow && ((scheduleNumber > 0 && numbered === scheduleNumber) || (isYes(message) && !offer.alternative))));
   if (schedules) {
-    state.scheduledFor = offer.nextOpeningAt;
-    state.scheduledLabel = `${offer.nextOpeningLabel} a las ${offer.opensAt}`;
-    notes.push(`¡Listo! Tu pedido queda programado para ${state.scheduledLabel} 🗓️ Seguimos con los datos y te lo dejo listo 👇`);
+    // Si pidió una hora ("a las 8am") y el local atiende a esa hora, se programa ahí; si no, a la apertura y se le dice.
+    const requested = placeRequestedTime(state.requestedTime, offer);
+    state.scheduledFor = requested?.status === "ok" ? requested.at : offer.nextOpeningAt;
+    state.scheduledLabel = `${offer.nextOpeningLabel} a las ${requested?.status === "ok" ? requested.time : offer.opensAt}`;
+    const fueraDeHorario =
+      requested?.status === "outside" ? ` (a las ${requested.asked} el local no atiende: abre a las ${offer.opensAt} y cierra a las ${offer.closesAt}. Si prefieres otra hora, dímela)` : "";
+    notes.push(`¡Listo! Tu pedido queda programado para ${state.scheduledLabel}${fueraDeHorario} 🗓️ Seguimos con los datos y te lo dejo listo 👇`);
     return "programar";
   }
 
