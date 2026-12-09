@@ -49,7 +49,7 @@ const DATA_PHRASES = [
   /\b(?:me llamo|mi nombre es)\s+[a-záéíóúñ]+(?:\s+[a-záéíóúñ]+){0,3}/gi,
   // Día y hora no son productos: "un café para retirar mañana a las 8am" pedía «café … mañana a las 8am».
   /\b(?:a|para)?\s*(?:las?\s+)?\d{1,2}(?:[:h.]\d{2})?\s*(?:am|pm|a\.\s?m\.?|p\.\s?m\.?|hrs?|horas)(?![\p{L}])/giu,
-  /\b(?:a|para)\s+las?\s+\d{1,2}(?:[:.]\d{2})?(?![\p{L}\p{N}])/giu,
+  /\b(?:a|para)\s+las?\s+\d{1,2}(?:[:.]\d{2})?(?:\s+y\s+(?:media|cuarto))?(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}])(?:para\s+)?(?:pasado\s+)?(?:hoy|ma[nñ]ana)(?:\s+temprano)?(?![\p{L}])/giu,
   // "retirar en Urdesa" / "recoger en el local de La Joya": el local va aparte, no es parte del producto.
   /\b(?:para\s+)?(?:retiro|retirar|recoger|recojo|paso)\s+(?:en|por)\s+(?:el\s+)?(?:local\s+(?:de\s+)?)?(?:boloncity\s+)?(?:v[ií]a\s+a\s+la\s+costa|avalon\s+plaza|la\s+joya|el\s+bosque|[\p{L}]+)/giu,

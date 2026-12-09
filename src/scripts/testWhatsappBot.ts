@@ -1815,6 +1815,7 @@ test("PROG-HORA-3: una hora en que el local no atiende se programa a la apertura
   assert.match(last.reply, /a las 15:00 el local no atiende/, last.reply);
   assert.equal(parseRequestedTime("a las 8am"), 480);
   assert.equal(parseRequestedTime("para las 9 y media"), 570);
+  assert.equal(parseRequestedTime("a las 8 y cuarto"), 495);
   assert.equal(parseRequestedTime("a las 3"), 900, "sin am/pm, las 3 son de la tarde");
   assert.equal(parseRequestedTime("12:30 pm"), 750);
   assert.equal(parseRequestedTime("2 bolones y un café"), null, "una cantidad no es una hora");
@@ -2245,6 +2246,8 @@ test("reglas: el día, la hora y el local no se pegan al nombre del producto", a
   assert.deepEqual(humitas.items, [{ query: "humitas", quantity: 2 }]);
   const temprano = await heuristicExtract("un tigrillo para mañana temprano", context);
   assert.deepEqual(temprano.items, [{ query: "tigrillo", quantity: 1 }]);
+  const media = await heuristicExtract("una humita y un cafe con leche para retirar en Urdesa a las 9 y media", context);
+  assert.deepEqual(media.items, [{ query: "humita", quantity: 1 }, { query: "cafe con leche", quantity: 1 }], "«y media» es la hora, no un producto");
 });
 
 test("preguntas frecuentes: horarios, dirección, envío, promos, factura y pagos se responden", async () => {
