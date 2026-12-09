@@ -9,7 +9,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "seed": "ts-node-dev --transpile-only src/seeds/seed.ts",
     "seed:menu": "ts-node-dev --transpile-only src/seeds/seedMenu.ts",
-"seed:branches": "ts-node-dev --transpile-only src/seeds/seedBranches.ts",
+    "seed:branches": "ts-node-dev --transpile-only src/seeds/seedBranches.ts",
     "test:precheckout": "ts-node-dev --transpile-only src/scripts/testPreCheckout.ts",
     "test:bot": "ts-node-dev --transpile-only src/scripts/testWhatsappBot.ts",
     "bot:logs": "DOTENV_CONFIG_PATH=${DOTENV_CONFIG_PATH:-.env.local} ts-node-dev --transpile-only src/scripts/botLogs.ts",
@@ -29,7 +29,8 @@
     "branches:hours": "ts-node --transpile-only src/scripts/setBranchHours.ts",
     "import:product-images": "ts-node src/scripts/importProductImages.ts",
     "start": "node dist/index.js",
-    "format": "prettier --write 'src/**/*.{js,jsx,ts,tsx,json,css,scss,md}'"
+    "format": "prettier --write 'src/**/*.{js,jsx,ts,tsx,json,css,scss,md}'",
+    "test:bot:stale": "ts-node-dev --transpile-only src/scripts/testStaleOrder.ts"
   },
   "dependencies": {
     "axios": "^1.7.9",
