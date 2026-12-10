@@ -3,6 +3,7 @@ import { authMiddleware } from "../middlewares/auth.middleware";
 import { adminMiddleware } from "../middlewares/admin.middleware";
 import { branchScope } from "../middlewares/branchScope.middleware";
 import { addOrderNote, confirmOrder, createOrder, getMyOrderById, getMyOrders, getOrderById, getOrderByNumber, getOrdersByEmail, issuePaymentIntent, listOrders, refundOrder, retryPickerBooking, setOrderBilling, startScheduledPickerSearch, streamMyOrder, streamOrderByNumber, updateOrderStatus } from "../controllers/order.controller";
+import { getSalesReport } from "../controllers/salesReport.controller";
 import { whatsappBotAssistant, whatsappBotBrain, whatsappBotCatalog, whatsappBotCheckout, whatsappBotConversation, whatsappBotHuman, whatsappBotLocation, whatsappBotRouter, whatsappBotSearchOrder, whatsappBotTrackOrder } from "../controllers/whatsappBot.controller";
 
 const orderRouter = Router();
@@ -24,6 +25,7 @@ orderRouter.get("/whatsapp-bot/search-order", whatsappBotSearchOrder);
 orderRouter.get("/whatsapp-bot/track", whatsappBotTrackOrder);
 orderRouter.post("/whatsapp-bot/track", whatsappBotTrackOrder);
 orderRouter.get("/", authMiddleware, adminMiddleware, branchScope, listOrders);
+orderRouter.get("/sales-report", authMiddleware, adminMiddleware, branchScope, getSalesReport);
 orderRouter.get("/by-id/:id", authMiddleware, adminMiddleware, branchScope, getOrderById);
 orderRouter.get("/by-email/:email", getOrdersByEmail);
 orderRouter.get("/mine/list", authMiddleware, getMyOrders);
