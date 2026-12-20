@@ -12,6 +12,7 @@ import healthRouter from "./health.routes";
 import metaRouter from "./meta.routes";
 import cartRouter from "./abandonedCart.routes";
 import botAdminRouter from "./botAdmin.routes";
+import surveyRouter from "./survey.routes";
 
 function routerApi(app: Application) {
   const router = express.Router();
@@ -28,6 +29,7 @@ function routerApi(app: Application) {
   router.use("/meta", metaRouter);
   router.use("/carts", cartRouter);
   router.use("/bot-admin", botAdminRouter);
+  router.use("/surveys", surveyRouter);
   app.use("/api", router);
 }
 

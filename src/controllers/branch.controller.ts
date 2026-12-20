@@ -10,14 +10,41 @@ import { createPickerStore } from "../services/pickerexpress.service";
 import { env } from "../config/env";
 import { AuthRequest } from "../types/AuthRequest";
 
+/**
+ * El enlace con la bodega de PCGerente que factura las ventas del local. Llega del combo «Bodega en
+ * PCGerente» del admin: un id entero, o `null` para quitar el enlace.
+ */
+function normalizeBranchPcgerente(value: unknown): { idBodega: number | null } {
+  const idBodega = (value as { idBodega?: unknown } | null)?.idBodega;
+  if (idBodega === null || idBodega === undefined || idBodega === "") return { idBodega: null };
+  const id = Number(idBodega);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error("La bodega de PCGerente elegida no es válida. Vuelve a elegirla en el combo «Bodega en PCGerente».");
+  }
+  return { idBodega: id };
+}
+
+/** Responde 409 si la bodega ya está enlazada con otra sucursal; devuelve `true` si respondió. */
+async function rejectDuplicatedBodega(res: Response, input: Record<string, unknown>, branchId?: string) {
+  const idBodega = (input.pcgerente as { idBodega: number | null } | undefined)?.idBodega;
+  if (!idBodega) return false;
+  const other = await Branch.findOne({ "pcgerente.idBodega": idBodega, ...(branchId ? { _id: { $ne: branchId } } : {}) }).lean<{ name: string }>();
+  if (!other) return false;
+  res.status(409).json({
+    message: `Esa bodega de PCGerente ya está enlazada con la sucursal «${other.name}». Quítasela a esa sucursal primero y vuelve a intentarlo.`,
+  });
+  return true;
+}
+
 function normalizedBranchInput(body: Record<string, unknown>) {
-  const { openingHours, timezone, pickerStore, payphone, cookTimeMinutes, ...values } = body;
+  const { openingHours, timezone, pickerStore, payphone, cookTimeMinutes, pcgerente, ...values } = body;
   return {
     ...values,
     ...(timezone !== undefined ? { timezone: normalizeTimezone(timezone) } : {}),
     ...(openingHours !== undefined ? { openingHours: normalizeOpeningHours(openingHours) } : {}),
     ...(pickerStore !== undefined ? { pickerStore: normalizePickerStore(pickerStore) } : {}),
     ...(payphone !== undefined ? { payphone: normalizeBranchPayphone(payphone) } : {}),
+    ...(pcgerente !== undefined ? { pcgerente: normalizeBranchPcgerente(pcgerente) } : {}),
     ...(cookTimeMinutes !== undefined
       ? { cookTimeMinutes: Math.min(240, Math.max(0, Math.round(Number(cookTimeMinutes)) || 0)) }
       : {}),
@@ -156,6 +183,7 @@ export async function createBranch(req: Request, res: Response) {
     res.status(400).json({ message: "El nombre de la sucursal es obligatorio" });
     return;
   }
+  if (await rejectDuplicatedBodega(res, input)) return;
   const coordinates = await resolveMapsCoordinates(input.googleMapsUrl as string | undefined, [input.address, input.city].filter(Boolean).join(", "), env.GOOGLE_MAPS_API_KEY);
   const slug = input.slug || slugify(String(input.name || ""));
   const existingBranch = await Branch.findOne({ slug }).lean();
@@ -180,6 +208,7 @@ export async function updateBranch(req: Request, res: Response) {
     res.status(400).json({ message: error instanceof Error ? error.message : "Invalid branch configuration" });
     return;
   }
+  if (await rejectDuplicatedBodega(res, input, String(req.params.id))) return;
   const coordinates = input.googleMapsUrl ? await resolveMapsCoordinates(input.googleMapsUrl as string, [input.address, input.city].filter(Boolean).join(", "), env.GOOGLE_MAPS_API_KEY) : undefined;
   const slug = input.slug || (input.name ? slugify(String(input.name)) : undefined);
   if (slug) {

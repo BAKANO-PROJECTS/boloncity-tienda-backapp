@@ -12,6 +12,45 @@ function optional(key: string, fallback: string): string {
   return process.env[key]?.trim() || fallback;
 }
 
+const PCGERENTE_VARIABLES = [
+  "PCGERENTE_API_BASE_URL",
+  "PCGERENTE_TENANT_ID",
+  "PCGERENTE_USUARIO",
+  "PCGERENTE_CONTRASENA",
+] as const;
+
+export interface PcgerenteConfig {
+  baseUrl: string;
+  tenantId: string;
+  usuario: string;
+  contrasena: string;
+}
+
+/**
+ * Conexión con la API de PCGerente, de donde la encuesta de satisfacción lee la factura, el cliente
+ * y las bodegas. Las cuatro variables van juntas o ninguna:
+ * - ninguna: la encuesta queda apagada en este entorno (develop, a propósito, para que un deploy de
+ *   preview nunca escriba celulares en la base real) y sus rutas públicas responden 503;
+ * - todas: la encuesta funciona;
+ * - solo algunas: el back no arranca, porque una configuración a medias es un error de quien la cargó.
+ */
+function pcgerenteConfig(): PcgerenteConfig | null {
+  const faltantes = PCGERENTE_VARIABLES.filter((key) => !process.env[key]?.trim());
+  if (faltantes.length === PCGERENTE_VARIABLES.length) return null;
+  if (faltantes.length > 0) {
+    throw new Error(
+      `Falta la variable de entorno ${faltantes.join(", ")}. Las variables ${PCGERENTE_VARIABLES.join(", ")} ` +
+        "van las cuatro juntas: cárgalas todas para encender la encuesta de satisfacción, o bórralas todas para apagarla."
+    );
+  }
+  return {
+    baseUrl: required("PCGERENTE_API_BASE_URL"),
+    tenantId: required("PCGERENTE_TENANT_ID"),
+    usuario: required("PCGERENTE_USUARIO"),
+    contrasena: required("PCGERENTE_CONTRASENA"),
+  };
+}
+
 export const env = {
   PORT: Number(optional("PORT", "8101")),
   NODE_ENV: optional("NODE_ENV", "development"),
@@ -53,6 +92,8 @@ export const env = {
   TIKTOK_ACCESS_TOKEN: optional("TIKTOK_ACCESS_TOKEN", ""),
   // Solo para "Test events" del Events Manager de TikTok. VACIO en produccion.
   TIKTOK_TEST_EVENT_CODE: optional("TIKTOK_TEST_EVENT_CODE", ""),
+  /** `null` cuando la encuesta de satisfacción está apagada en este entorno. */
+  PCGERENTE: pcgerenteConfig(),
   FRONTEND_URLS: {
     local: "http://localhost:5173",
     tunnel: "https://testing-storybrand-frontend.bakano.ec",
