@@ -36,11 +36,10 @@ const ENVIO_MAXIMO_USD = 25;
  * distancia, que es la referencia propia del negocio. Si no, se cobra por distancia: preferible
  * cobrar de menos a cobrarle al cliente un envio que no existe.
  */
-export function esEnvioCreible(fee: number, byDistance: number): boolean {
+export function esEnvioCreible(fee: number, referenceFee: number): boolean {
   if (!Number.isFinite(fee) || fee <= 0) return false;
   if (fee > ENVIO_MAXIMO_USD) return false;
-  // Con byDistance en 0 (sucursal sin coordenadas utiles) solo manda el tope duro.
-  if (byDistance > 0 && fee > byDistance * 4) return false;
+  if (referenceFee > 0 && fee > referenceFee * 4) return false;
   return true;
 }
 
@@ -130,7 +129,11 @@ export async function quoteDelivery({ branch, lat, lng, paymentMethod }: QuoteIn
     const withTax = Number(pickerResult.deliveryFeeWithTax);
     const raw = Number(pickerResult.deliveryFee);
     const fee = Number.isFinite(withTax) && withTax > 0 ? withTax : raw;
-    if (!Number.isFinite(fee) || fee <= 0 || !esEnvioCreible(fee, byDistance)) {
+    // Picker puede cobrar una tarifa base incluso a pocos metros del local.
+    // Usamos al menos 1 km solo para detectar valores anómalos. Esto no altera
+    // la tarifa de Picker ni el cálculo por distancia si el servicio falla.
+    const referenceFee = Math.max(byDistance, pricePerKm / 100);
+    if (!esEnvioCreible(fee, referenceFee)) {
       return { covered: true, deliveryFee: byDistance, distance, source: "distance" };
     }
 

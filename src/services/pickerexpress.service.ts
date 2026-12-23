@@ -21,7 +21,7 @@ export interface PreCheckoutInput {
  */
 export interface PreCheckoutResponse {
   deliveryFee: number;
-  /** Mismo monto con impuesto incluido. Hoy se cobra `deliveryFee` (sin impuesto). */
+  /** Mismo monto con impuesto incluido. Se usa para cotizar cuando está disponible. */
   deliveryFeeWithTax?: number;
   tax?: number;
   taxPercentage?: number;

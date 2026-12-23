@@ -26,7 +26,10 @@ import { parseReading } from "../services/whatsappBot/vision";
 import { claimsPaid, classifyConfirmReply, extractDocNumber, extractOrderNumber, isPlainConfirmation, isQuestion, isSmallTalk, splitItemPhrases, titleCaseName, wantsHuman, wantsTracking } from "../services/whatsappBot/intents";
 import { readLocation, botResponseRoute, flowRoute, statusExplanation, isDuplicateTurn, isOtherHttpNode, isRetry, latestUserMessage, pendingKey, toE164, turnHash, turnRecord } from "../controllers/whatsappBot.controller";
 import { candidateClientTxIds, decideFromSale } from "../services/cardPaymentSettlement.service";
-import { esEnvioCreible } from "../services/deliveryQuote.service";
+import { mock } from "node:test";
+import * as settings from "../models/Setting";
+import * as picker from "../services/pickerexpress.service";
+import { esEnvioCreible, quoteDelivery } from "../services/deliveryQuote.service";
 import { linkDeRecuperacion, mensajeDeRecuperacion } from "../services/abandonedCart.service";
 import { getCartRecoveryEmailHtml } from "../services/email-templates";
 import { isSendablePhone, whatsappChannel } from "../services/whatsappSender.service";
@@ -2105,6 +2108,36 @@ test("ENVIO-1: una cotización absurda de Picker no se le cobra al cliente", asy
   // Sin referencia de distancia manda solo el tope duro.
   assert.equal(esEnvioCreible(20, 0), true);
   assert.equal(esEnvioCreible(6542.12, 0), false);
+});
+
+test("ENVIO-CORTO: a 97 m se cobra la tarifa de Picker con impuesto y se conservan los límites", async () => {
+  const branch = { coordinates: { lat: -2, lng: -80 }, pickerStore: { storeApiKey: "test", productionStoreApiKey: "test" } };
+  const point = { branch, lat: -2.000873, lng: -80 };
+  const config = mock.method(settings, "getOrCreateSettings", async () => ({ deliveryPricePerKm: 150 }));
+  try {
+    const response = { deliveryFee: 2.5, deliveryFeeWithTax: 2.8, distance: 1, eta: 10, covered: true };
+    const provider = mock.method(picker, "preCheckout", async () => response);
+    try {
+      for (const paymentMethod of ["CARD", "CASH"] as const) {
+        const quote = await quoteDelivery({ ...point, paymentMethod });
+        assert.equal(quote.deliveryFee, 2.8);
+        assert.equal(quote.source, "picker");
+        assert.equal(quote.driverEtaMinutes, 10);
+      }
+      response.deliveryFeeWithTax = 1.12;
+      assert.equal((await quoteDelivery(point)).deliveryFee, 1.12, "no se impone un precio mínimo");
+      for (const invalid of [20, 6542.12]) {
+        response.deliveryFeeWithTax = invalid;
+        assert.equal((await quoteDelivery(point)).source, "distance");
+      }
+      response.covered = false;
+      assert.equal((await quoteDelivery(point)).covered, false);
+    } finally {
+      provider.mock.restore();
+    }
+  } finally {
+    config.mock.restore();
+  }
 });
 
 test("ENVIO-2: se guarda lo que Picker nos cobra, con impuesto cuando viene", async () => {
