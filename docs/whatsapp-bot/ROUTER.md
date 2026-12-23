@@ -216,6 +216,17 @@ responde bien aunque la predicción falle.
 | 📍 Ubicación | UBICACIÓN | `/location` (`phone`, `rawMessage`, `latitude`, `longitude`) | `{message}` | ninguna |
 | 📷 Fotos | IMAGEN O VÍDEO | `/conversation` | `{message}` | ninguna |
 
+**Ubicación en Cloud.** En el nodo HTTP de Ubicación conserva `phone = {from}` y `rawMessage = {body}`.
+Selecciona las coordenadas del evento con el selector **@** del editor y asígnalas a `latitude` y `longitude`.
+Las expresiones del SDK `{ctx.message.locationMessage.degreesLatitude}` y `{ctx.message.locationMessage.degreesLongitude}`
+llegan como texto literal en este flujo. Si el editor ofrece el objeto completo, envíalo como `location`
+(objeto o JSON con `latitude` y `longitude`, o `degreesLatitude` y `degreesLongitude`).
+Si las variables individuales no se resuelven, el campo `ctx` con la mención **Contexto** (`{ctx}`) permite
+leer `ctx.latitud` y `ctx.longitud` o `ctx.message.locationMessage` si Cloud entrega un objeto o JSON.
+Usa esta opción solo en el flujo de ubicación. El valor `_event_location__…` solo identifica el evento. Sin coordenadas se pide un enlace de Google Maps o
+se ofrece un asesor, sin modificar el carrito. Para validar, prueba un pin dentro de cobertura y comprueba
+que el mapa de respuesta corresponde al punto enviado y muestra la tarifa.
+
 - Nunca una Rule hacia el mismo flujo (el 22-sep-2026 eso dejó a BuilderBot en bucle contra producción).
 - `/brain` solo devuelve rutas con flujo creado. Consultar un pedido lo resuelve 💬 Conversación. No hay transferencia
   (`checkoutTransfer`): Boloncity cobra con tarjeta (PayPhone) y efectivo.

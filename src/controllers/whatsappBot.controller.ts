@@ -23,7 +23,7 @@ import { isAvailableAt } from "../utils/productAvailability";
 import { loadCatalog, searchCatalog } from "../services/whatsappBot/catalog";
 import { aiChooseOption, aiExtract } from "../services/whatsappBot/extractor";
 import { claimsPaid, classifyConfirmReply, extractMapsUrl, extractOrderNumber, titleCase } from "../services/whatsappBot/intents";
-import { BotDeps, BotState, BuilderBotRoute, classifyRoute, createInitialState, handleTurn, LastOrder, LocationQuote, nextStep, OpeningWindow, PaymentSettlement, publicRoute, TurnResult } from "../services/whatsappBot/router";
+import { BotDeps, BotState, BuilderBotRoute, classifyRoute, createInitialState, handleTurn, LastOrder, LOCATION_UNREADABLE, LocationQuote, nextStep, OpeningWindow, PaymentSettlement, publicRoute, TurnResult } from "../services/whatsappBot/router";
 import { settleCardPaymentByOrderNumber } from "../services/cardPaymentSettlement.service";
 import { botIntro, botName, rewriteWithVoice, stripOpeningMarks } from "../services/whatsappBot/voice";
 import { readMedia } from "../services/whatsappBot/vision";
@@ -249,17 +249,38 @@ function coordsFromText(value: unknown): { lat: number; lng: number } | null {
   return validCoords(lat, lng) ? { lat, lng } : null;
 }
 
-function readLocation(body: any, message = ""): { lat: number; lng: number } | null {
-  for (const source of [body?.location, body?.metadata?.location, body]) {
-    if (!source) continue;
-    if (typeof source === "string") {
-      const coords = coordsFromText(source);
+/** El nodo HTTP puede serializar un objeto de WhatsApp como texto JSON. */
+function locationObject(value: any) {
+  if (typeof value !== "string") return value;
+  const text = clean(value);
+  if (!text.startsWith("{")) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export function readLocation(body: any, message = ""): { lat: number; lng: number } | null {
+  // El identificador _event_location__… no contiene coordenadas. Solo leer el evento actual, nunca history.
+  const ctx = locationObject(body?.ctx);
+  const sources = [
+    body?.location, body?.metadata?.location, body?.locationMessage, body?.message?.locationMessage, body,
+    ctx?.message?.locationMessage, ctx?.locationMessage, ctx?.location, ctx,
+  ];
+  for (const value of sources) {
+    if (typeof value === "string") {
+      const coords = coordsFromText(value);
       if (coords) return coords;
-      continue;
     }
+    const source = locationObject(value);
+    if (!source || typeof source !== "object") continue;
     const lat = toCoordinate(source.latitude ?? source.lat ?? source.latitud);
     const lng = toCoordinate(source.longitude ?? source.longitud ?? source.lng ?? source.long);
     if (validCoords(lat, lng)) return { lat, lng };
+    const degreesLat = toCoordinate(source.degreesLatitude);
+    const degreesLng = toCoordinate(source.degreesLongitude);
+    if (validCoords(degreesLat, degreesLng)) return { lat: degreesLat, lng: degreesLng };
   }
   return coordsFromText(body?.mapsUrl) || coordsFromText(message);
 }
@@ -944,7 +965,7 @@ async function waitForSiblingReply(phone: string, arrivedAt: number): Promise<Tu
 async function runTurn(body: any, options: TurnOptions = {}): Promise<TurnOutcome | null> {
   const phone = readPhone(body);
   if (!phone) {
-    console.warn("[whatsapp-bot] llegó un mensaje sin teléfono válido. Revisa que el nodo HTTP mande phone = {from}", JSON.stringify(body).slice(0, 300));
+    console.warn("[whatsapp-bot] llegó un mensaje sin teléfono válido. Revisa que el nodo HTTP mande phone = {from}");
     return null;
   }
   const arrivedAt = Date.now();
@@ -1054,7 +1075,9 @@ async function runTurn(body: any, options: TurnOptions = {}): Promise<TurnOutcom
     const [voiced] = await Promise.all([
       // Los mensajes de política de Meta (soy bot, asesor, opt-out) salen EXACTOS: la IA cambiaba su sentido
       // ("por hoy no te escribo más" en vez de "no te vuelvo a escribir").
-      result.decision.startsWith("R2:") ? Promise.resolve({ text: base, rewritten: false }) : rewriteWithVoice(base, recentReplies),
+      result.decision.startsWith("R2:") || result.decision === "R1:ubicacion_invalida"
+        ? Promise.resolve({ text: base, rewritten: false })
+        : rewriteWithVoice(base, recentReplies),
       sleep(Math.max(0, humanDelayMs() - (Date.now() - arrivedAt))),
     ]);
     const reply = introduce ? `${botIntro()}\n\n${voiced.text}` : voiced.text;
@@ -1279,14 +1302,17 @@ export async function whatsappBotLocation(req: Request, res: Response) {
     const body = { ...req.query, ...req.body };
     if (clean(body.mapsUrl) && !readMessage(body)) body.message = String(body.mapsUrl);
     const result = await runTurn(body, { expectLocation: true, endpoint: "location" });
-    // Sin coordenadas legibles se registra lo que mandó BuilderBot: casi siempre es una variable mal escrita en el nodo.
     if (result?.decision === "R1:ubicacion_invalida") {
-      console.warn(`[whatsapp-bot] /location sin coordenadas legibles. Content-Type: ${req.headers["content-type"] || "-"} · body: ${JSON.stringify(body).slice(0, 1500)}`);
+      // No registrar el teléfono, los enlaces ni la ubicación del cliente.
+      const unresolved = ["latitude", "longitude", "location", "locationMessage", "ctx"].filter((key) => typeof body[key] === "string" && PLACEHOLDER.test(body[key].trim()));
+      const context = locationObject(body.ctx);
+      const ctxFormat = context && typeof context === "object" ? "object" : body.ctx ? "text" : "absent";
+      console.warn("[whatsapp-bot] /location sin coordenadas legibles", { unresolved, event: readEvent(body), ctxFormat });
     }
     sendBot(res, { ...toBotResponse(result), _intent: result?.intent || "conversar" });
   } catch (error) {
     console.error("[whatsapp-bot] location falló", error);
-    sendBot(res, errorResponse("Mmm, no pude leer esa ubicación 🙈 ¿Me la compartes de nuevo desde el clip 📎?"));
+    sendBot(res, errorResponse(LOCATION_UNREADABLE));
   }
 }
 

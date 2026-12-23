@@ -518,6 +518,9 @@ function isAddressQuestion(state: BotState, message: string) {
 const LOCATION_REQUEST =
   "Para el delivery necesito tu ubicación 📍 Tienes 2 formas:\n• Toca el clip 📎 → *Ubicación* → *Enviar mi ubicación actual*\n• O pega aquí el link de Google Maps de tu dirección";
 
+export const LOCATION_UNREADABLE =
+  "No pude leer esa ubicación 📍 En Google Maps busca tu dirección, toca *Compartir* → *Copiar enlace* y pégalo aquí. Si necesitas ayuda, escribe *asesor*.";
+
 export function createInitialState(phone: string): BotState {
   return { phone, stage: "idle", cart: [], pendingChoice: null, choiceQueue: [] };
 }
@@ -749,9 +752,8 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
   if (input.location || mapsUrl || input.locationInvalid) {
     const coords = input.location || (mapsUrl ? await deps.resolveMapsUrl(mapsUrl) : null);
     if (!coords) {
-      // La pregunta del paso (LOCATION_REQUEST) la agrega finish: aquí solo se dice qué pasó y la salida más segura.
-      notes.push("Mmm, no pude leer esa ubicación 🙈 Lo más seguro es el link: en Google Maps busca tu dirección, toca *Compartir* → *Copiar enlace* y pégalo aquí");
-      return finish("R1:ubicacion_invalida", "location");
+      // No avanzar el pedido ni añadir la pregunta del paso a la guía de recuperación.
+      return { state, reply: LOCATION_UNREADABLE, route: "location", intent: "conversar", step: state.stage, decision: "R1:ubicacion_invalida" };
     }
     // Con el pedido en RETIRO, la ubicación sirve para saber qué local le queda más cerca: no lo convierte en
     // delivery (antes compartir el pin para elegir local cambiaba el pedido a domicilio sin avisar).

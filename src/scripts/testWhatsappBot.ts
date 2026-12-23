@@ -24,7 +24,7 @@ import { parseRequestedTime } from "../services/whatsappBot/scheduleTime";
 import { botIntro, isSafeRewrite, stripOpeningMarks } from "../services/whatsappBot/voice";
 import { parseReading } from "../services/whatsappBot/vision";
 import { claimsPaid, classifyConfirmReply, extractDocNumber, extractOrderNumber, isPlainConfirmation, isQuestion, isSmallTalk, splitItemPhrases, titleCaseName, wantsHuman, wantsTracking } from "../services/whatsappBot/intents";
-import { botResponseRoute, flowRoute, statusExplanation, isDuplicateTurn, isOtherHttpNode, isRetry, latestUserMessage, pendingKey, toE164, turnHash, turnRecord } from "../controllers/whatsappBot.controller";
+import { readLocation, botResponseRoute, flowRoute, statusExplanation, isDuplicateTurn, isOtherHttpNode, isRetry, latestUserMessage, pendingKey, toE164, turnHash, turnRecord } from "../controllers/whatsappBot.controller";
 import { candidateClientTxIds, decideFromSale } from "../services/cardPaymentSettlement.service";
 import { esEnvioCreible } from "../services/deliveryQuote.service";
 import { linkDeRecuperacion, mensajeDeRecuperacion } from "../services/abandonedCart.service";
@@ -888,7 +888,7 @@ test("ubicación ilegible y audios: mensaje claro, sin sumar 'no entendido'", as
   const { deps } = fakeDeps();
   const ubicacion = await handleTurn(createInitialState("+593987654321"), { message: "", locationInvalid: true }, deps);
   assert.equal(ubicacion.decision, "R1:ubicacion_invalida");
-  assert.match(ubicacion.reply, /no pude leer esa ubicación/);
+  assert.match(ubicacion.reply, /no pude leer esa ubicación/i);
   const audio = await handleTurn(createInitialState("+593987654321"), { message: "", unsupportedMedia: true }, deps);
   assert.match(audio.reply, /no puedo escuchar audios ni ver videos/);
   assert.equal(audio.state.misunderstood || 0, 0);
@@ -2475,6 +2475,62 @@ test("IMAGEN: lo que devuelve la IA se valida (enum cerrado, sin precios)", asyn
   assert.deepEqual(parseReading("no es json"), { kind: "other" });
 });
 
+test("UBICACIÓN: evento sin coordenadas conserva el carrito y pide Maps una sola vez", async () => {
+  const { deps } = fakeDeps();
+  const { state } = await chat(deps, ["una humita", "delivery"]);
+  const malo = await handleTurn(state, { message: "", locationInvalid: true }, deps);
+  assert.equal(malo.decision, "R1:ubicacion_invalida");
+  assert.equal(malo.step, "location");
+  assert.deepEqual(malo.state.cart, state.cart);
+  assert.equal(malo.state.deliveryCoordinates, undefined);
+  assert.match(malo.reply, /Compartir\* → \*Copiar enlace/);
+  assert.equal(malo.reply.match(/Google Maps/g)?.length, 1);
+  assert.doesNotMatch(malo.reply, /clip|ubicación actual|maps\.app\.goo\.gl/i);
+  assert.match(malo.reply, /asesor/);
+  const next = await handleTurn(malo.state, { message: "https://maps.app.goo.gl/4DiJ4onj8sdmWAeW9" }, deps);
+  assert.equal(next.step, "address");
+  assert.deepEqual(next.state.deliveryCoordinates, { lat: -2.15, lng: -79.9 });
+});
+
+test("UBICACIÓN: el evento solo no es un pin, se requieren dos coordenadas del mismo origen", async () => {
+  const event = {
+    rawMessage: "_event_location__ejemplo",
+    latitude: "{ctx.message.locationMessage.degreesLatitude}",
+    longitude: "{ctx.message.locationMessage.degreesLongitude}",
+  };
+  const point = { lat: -2.15, lng: -79.9 };
+  const locationMessage = { degreesLatitude: -2.15, degreesLongitude: -79.9 };
+  assert.equal(readLocation(event), null);
+  assert.equal(readLocation({ ...event, latitude: "-2.15", location: { longitude: "-79.9" } }), null);
+  assert.equal(readLocation({ locationMessage: { ...locationMessage, degreesLatitude: 91 } }), null);
+  assert.equal(readLocation({ location: "{location}" }), null);
+  assert.deepEqual(readLocation({ latitude: "-2,15", longitude: "-79,9" }), point);
+  assert.deepEqual(readLocation({ ...event, location: "-2.150,-79.900" }), point);
+  assert.deepEqual(readLocation({ ...event, location: JSON.stringify(locationMessage) }), point);
+  assert.deepEqual(readLocation({ ...event, locationMessage }), point);
+  assert.deepEqual(readLocation({ ...event, ctx: { message: { locationMessage } } }), point);
+  assert.equal(readLocation({ ...event, ctx: "{ctx}" }), null);
+  assert.equal(readLocation({ ...event, ctx: "[object Object]" }), null);
+  assert.equal(readLocation({ ...event, ctx: { latitud: 0, longitud: 0 } }), null);
+  assert.deepEqual(readLocation({ ...event, ctx: JSON.stringify({ message: { locationMessage } }) }), point);
+  assert.deepEqual(readLocation({ ...event, ctx: { latitud: "-2.15", longitud: "-79.9" } }), point);
+  assert.deepEqual(readLocation({ ...event, ctx: { location: { latitude: -2.15, longitude: -79.9 } } }), point);
+  assert.deepEqual(readLocation({ ...event, message: { locationMessage } }), point);
+});
+
+test("UBICACIÓN: pin de Cloud después de un evento fallido cotiza y avanza a dirección", async () => {
+  const { deps } = fakeDeps();
+  const pedido = await chat(deps, ["una humita", "delivery"]);
+  const { state } = await handleTurn(pedido.state, { message: "", locationInvalid: true }, deps);
+  const location = readLocation({ rawMessage: "_event_location__ejemplo", ctx: JSON.stringify({ latitud: "-2.15", longitud: "-79.9" }) });
+  const ok = await handleTurn(state, { message: "", location, locationInvalid: !location }, deps);
+  assert.equal(ok.decision, "R1:ubicacion");
+  assert.equal(ok.step, "address");
+  assert.match(ok.reply, /Recibí tu ubicación/);
+  assert.match(ok.reply, /delivery te cuesta/);
+  assert.deepEqual(ok.state.deliveryCoordinates, { lat: -2.15, lng: -79.9 });
+});
+
 test("UBICACIÓN: pin o link de Google Maps (maps.app.goo.gl) funcionan igual y se confirma con el mapa", async () => {
   const pedir = await chat(fakeDeps().deps, ["una humita", "delivery"]);
   assert.match(pedir.last.reply, /clip 📎 → \*Ubicación\*[\s\S]*link de Google Maps/, "explica las dos formas");
@@ -2484,13 +2540,6 @@ test("UBICACIÓN: pin o link de Google Maps (maps.app.goo.gl) funcionan igual y 
     assert.match(last.reply, /📍 Recibí tu ubicación ✅\nMírala en el mapa: https:\/\/www\.google\.com\/maps\?q=-2\.15,-79\.9/);
     assert.match(last.reply, /Si no es ahí, mándame otra ubicación/);
   }
-  // Pin ilegible (BuilderBot mandó la variable sin reemplazar): un solo pedido de ubicación, con la guía del link.
-  const ilegible = await chat(fakeDeps().deps, ["una humita", "delivery", { message: "_event_location__x" } as any]);
-  const malo = await handleTurn(ilegible.state, { message: "", locationInvalid: true }, fakeDeps().deps);
-  assert.equal(malo.decision, "R1:ubicacion_invalida");
-  assert.equal(malo.reply.split("Para el delivery necesito tu ubicación").length - 1, 1, "la explicación sale UNA vez");
-  assert.match(malo.reply, /Compartir\* → \*Copiar enlace/);
-  assert.doesNotMatch(malo.reply, /maps\.app\.goo\.gl/, "sin link de ejemplo (WhatsApp muestra 'Invalid Dynamic Link')");
   // El link también sirve al empezar, antes de pedir.
   const primero = await chat(fakeDeps().deps, ["https://maps.app.goo.gl/4DiJ4onj8sdmWAeW9"]);
   assert.equal(primero.last.decision, "R1:ubicacion");
