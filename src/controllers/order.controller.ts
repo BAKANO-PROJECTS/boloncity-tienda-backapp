@@ -652,6 +652,8 @@ export async function bookPickerForOrder(
   }
 }
 
+const PICKER_CANCEL_WARNING = "Pedido cancelado. Picker no confirmó la cancelación del delivery. Revisa la reserva en Picker de inmediato y cancélala si sigue activa.";
+
 /**
  * Cancela la reserva de Picker de un pedido que se acaba de cancelar.
  *
@@ -663,9 +665,9 @@ export async function bookPickerForOrder(
  * queda en la auditoria. Devuelve false para que el dashboard pueda avisar que
  * ESA parte hay que hacerla a mano — un silencio aca es un motorizado en la puerta.
  */
-async function cancelPickerForOrder(order: InstanceType<typeof Order>, reason?: string): Promise<boolean> {
+async function cancelPickerForOrder(order: InstanceType<typeof Order>): Promise<boolean> {
   const bookingId = order.picker?.bookingId;
-  if (!bookingId) return true;
+  if (!bookingId || order.picker?.currentStatus?.startsWith("CANCELLED")) return true;
 
   try {
     const branch = order.branch
@@ -674,7 +676,7 @@ async function cancelPickerForOrder(order: InstanceType<typeof Order>, reason?: 
     const branchKey = getPickerStoreApiKey(branch?.pickerStore);
     if (!branchKey) throw new Error("La sucursal no tiene llave de Picker configurada");
 
-    await cancelPickerBooking(bookingId, branchKey, reason || "Pedido cancelado por el local");
+    await cancelPickerBooking(bookingId, branchKey);
     order.set("picker.currentStatus", "CANCELLED");
     order.set("picker.statusText", "Cancelado");
     pushAudit(order, {
@@ -685,6 +687,7 @@ async function cancelPickerForOrder(order: InstanceType<typeof Order>, reason?: 
     });
     return true;
   } catch (error) {
+    console.warn("[Picker] Cancelación sin confirmar", order.orderNumber, axios.isAxiosError(error) ? error.response?.status : "sin respuesta");
     pushAudit(order, {
       action: "note_added",
       performedBy: null,
@@ -1141,6 +1144,7 @@ export async function refundOrder(req: AuthRequest, res: Response) {
   order.payphone.refund.status = "refunded";
   order.payphone.refund.refundedAt = new Date();
   order.status = "cancelled";
+  const pickerCancelled = await cancelPickerForOrder(order);
 
   // Al reversar se devuelven los puntos canjeados y se retiran los ganados por esta compra.
   if (order.pointsRedeemed > 0 || order.pointsEarned > 0) {
@@ -1182,7 +1186,10 @@ export async function refundOrder(req: AuthRequest, res: Response) {
   // En serverless hay que esperar el envio: responder antes congela la funcion y el correo muere en vuelo.
   await sendEmail(order.customerEmail, `Boloncity: devolucion del pedido ${order.orderNumber}`, html).catch(() => {});
 
-  res.json({ message: "Reverso aprobado por PayPhone", order });
+  res.json({
+    message: "Reverso aprobado por PayPhone", order,
+    pickerCancelWarning: pickerCancelled ? undefined : PICKER_CANCEL_WARNING,
+  });
 }
 
 /**
@@ -1539,7 +1546,7 @@ export async function updateOrderStatus(req: AuthRequest, res: Response) {
   let pickerReleased = false;
 
   if (returnsToKitchen) {
-    const cancelled = await cancelPickerForOrder(order, note || "El local regresó el pedido a cocina");
+    const cancelled = await cancelPickerForOrder(order);
     if (!cancelled) {
       await order.save();
       publishOrderUpdate(order);
@@ -1570,7 +1577,7 @@ export async function updateOrderStatus(req: AuthRequest, res: Response) {
       reason: note,
       at: new Date(),
     });
-    pickerCancelled = await cancelPickerForOrder(order, note);
+    pickerCancelled = await cancelPickerForOrder(order);
   }
 
   const cardStillCharged = isCancelling
@@ -1639,9 +1646,7 @@ export async function updateOrderStatus(req: AuthRequest, res: Response) {
   res.json({
     ...order.toObject(),
     pickerReleased: pickerReleased || undefined,
-    pickerCancelWarning: pickerCancelled
-      ? undefined
-      : "El pedido quedó cancelado, pero NO pudimos cancelar el delivery en Picker. Cancélalo desde el panel de Picker o el motorizado llegará igual.",
+    pickerCancelWarning: pickerCancelled ? undefined : PICKER_CANCEL_WARNING,
   });
 }
 
@@ -1847,6 +1852,10 @@ export async function startScheduledPickerSearch(req: AuthRequest, res: Response
     return;
   }
 
+  if (["cancelled", "delivered"].includes(order.status)) {
+    res.status(409).json({ message: "El pedido ya finalizó. No se puede solicitar un motorizado." });
+    return;
+  }
   if (!order.scheduledFor || order.deliveryType !== "delivery") {
     res.status(400).json({ message: "Esta orden no es un delivery programado" });
     return;

@@ -65,6 +65,8 @@ async function handleUpdateBookingStatus(payload: any) {
   // Picker sends the readable status code in statusText; currentStatus is numeric.
   const newStatus = typeof statusText === "string" ? statusText : String(currentStatus || "");
   const newStatusText = PICKER_STATUS_LABELS[newStatus] || statusText || "";
+  // Un aviso retrasado de asignación o llegada no reabre una reserva cancelada.
+  if (order.status === "cancelled" && oldStatus.startsWith("CANCELLED") && !newStatus.startsWith("CANCELLED")) return;
 
   console.log(`[Picker Webhook] UPDATE_BOOKING_STATUS order=${order.orderNumber} booking=${bookingId} ${oldStatus || "none"} -> ${newStatus}`);
 
@@ -127,7 +129,7 @@ async function handleUpdateBookingStatus(payload: any) {
 
   // El cliente no recibe un correo de "cancelado" por un pedido que ya recibió.
   // Tampoco por un motorizado que el local canceló: el pedido sigue en pie.
-  const silentUpdate = (isFinal && mappedOrderStatus === "cancelled") || deliveryCancelledByBusiness;
+  const silentUpdate = isFinal || deliveryCancelledByBusiness;
   if (isNewDeliveryStatus && !silentUpdate) sendStatusEmail(order, newStatus, newStatusText).catch(() => {});
 }
 
@@ -147,7 +149,7 @@ async function handleDriverAssigned(payload: any) {
     return;
   }
 
-  if (!order.picker) return;
+  if (!order.picker || order.status === "cancelled" || order.status === "delivered") return;
 
   const driverName = payload.driverName || driver?.name || driver?.driverName || "";
   const driverPhone = payload.driverMobile || driver?.phone || driver?.driverPhone || "";

@@ -251,37 +251,37 @@ export async function startSearch(bookingId: string, branchApiKey: string): Prom
 }
 
 /**
- * Cancela una reserva en Picker.
- *
- * Cancelar el pedido en el dashboard de Boloncity no bastaba: la reserva seguía
- * viva del lado de Picker y el motorizado igual llegaba al local a retirar algo
- * que ya no existía. Había que entrar al panel de Picker a cancelarlo a mano.
- *
- * Segun la doc de Picker solo se puede cancelar en los estados ON_HOLD,
- * READY_FOR_PICKUP, ACCEPTED y ARRIVED_AT_PICKUP. Con el motorizado ya en camino
- * con el pedido, Picker rechaza: por eso quien llama a esto debe registrar el
- * error y avisar, no tragarselo.
+ * El motivo libre queda en la auditoría del local. Picker solo admite códigos
+ * del catálogo /bookings/cancel-reasons y rechazaba el texto con un 409.
+ * https://app.theneo.io/pickerexpress/picker-api-suite/booking/cancel-booking
  */
-export async function cancelPickerBooking(
-  bookingId: string,
-  branchApiKey: string,
-  cancelReason = "Pedido cancelado por el local"
-): Promise<Record<string, unknown>> {
-  const response = await axios.post(
-    `${PICKER_API}/cancelBooking`,
-    // La doc de Picker pone el id en la ruta, pero la API real solo tiene la ruta
-    // sin id (`/cancelBooking/<id>` responde 404 y `/cancelBooking` responde 401):
-    // el id viaja en el cuerpo, igual que en `startSearch`, que sí funciona hoy.
-    // `cancelReason` sí está documentado y ayuda a que Picker sepa el motivo.
-    { bookingID: bookingId, cancelReason },
-    {
-      headers: {
-        Authorization: `Bearer ${branchApiKey}`,
-        "Content-Type": "application/json",
-      },
-      timeout: 12000,
-    }
-  );
+export async function cancelPickerBooking(bookingId: string, branchApiKey: string): Promise<void> {
+  const host = env.PICKER_ENV === "production" ? "external-api.pickerexpress.com" : "dev-external-api.pickerexpress.com";
+  const url = `https://${host}/bookings/${encodeURIComponent(bookingId)}`;
+  const options = {
+    headers: { Authorization: `Bearer ${branchApiKey}`, "Content-Type": "application/json" },
+    timeout: 5000,
+    maxRedirects: 0,
+  };
+  async function cancel(body: { cancelReason?: string }) {
+    const { data } = await axios.post(url + "/cancel", body, options);
+    if (data?.messageKey !== "SUCCESS") throw new Error("Picker no confirmó la cancelación");
+  }
 
-  return response.data?.data || response.data || {};
+  try {
+    await cancel({ cancelReason: "NOT_NEEDED" });
+  } catch (error) {
+    const response = axios.isAxiosError(error) ? error.response : undefined;
+    // Ante un rechazo o una respuesta perdida, consultar la misma reserva
+    // antes de reintentar. Nunca reintentar después del retiro.
+    const current = await axios.get(url, options).catch(() => null);
+    const booking = current?.data?.data;
+    if (!booking || booking._id !== bookingId) throw error;
+    if (["CANCELLED_BY_BUSINESS", "CANCELLED_BY_ADMIN", "CANCELLED_BY_DELIVERY_PROVIDER", "CANCELLED"].includes(booking.statusText)) return;
+    const invalidReason = response?.status === 409 && /invalid cancel reason/i.test(String(response.data?.message));
+    const transient = axios.isAxiosError(error) && (!response || response.status >= 500);
+    if (!(invalidReason || transient) || !["ON_HOLD", "READY_FOR_PICKUP", "ACCEPTED", "ARRIVED_AT_PICKUP"].includes(booking.statusText)) throw error;
+    // El motivo es opcional, incluso si cambia el catálogo.
+    await cancel({});
+  }
 }
