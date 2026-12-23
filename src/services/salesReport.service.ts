@@ -13,6 +13,8 @@ import { Order } from "../models/Order";
 
 const MAX_ROWS = 20_000;
 const ECUADOR_OFFSET = "-05:00";
+export class ReportTooLarge extends Error {}
+const hourFormatter = new Intl.DateTimeFormat("en-US", { timeZone: "America/Guayaquil", hour: "2-digit", hourCycle: "h23" });
 
 export interface ReportOrder {
   orderNumber: string;
@@ -27,6 +29,8 @@ export interface ReportOrder {
   total: number;
   discount?: number;
   deliveryCost?: number;
+  pointsEarned?: number;
+  picker?: { deliveryFee?: number } | null;
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;
@@ -39,6 +43,7 @@ export interface SalesReport {
   to: string;
   sales: ReportOrder[];
   scheduledPending: ReportOrder[];
+  dashboard: ReturnType<typeof dashboardMetrics>;
   totals: { count: number; total: number; subtotal: number; tax: number; delivery: number; discount: number; averageTicket: number };
 }
 
@@ -46,7 +51,7 @@ export interface SalesReport {
 export function rangeFor(from: string, to: string) {
   const start = new Date(`${from}T00:00:00${ECUADOR_OFFSET}`);
   const end = new Date(`${to}T00:00:00${ECUADOR_OFFSET}`);
-  end.setDate(end.getDate() + 1);
+  end.setUTCDate(end.getUTCDate() + 1);
   return { start, end };
 }
 
@@ -69,17 +74,54 @@ function isPendingScheduled(order: ReportOrder, start: Date, end: Date) {
 /** Fecha en que cuenta la venta: la programada si la hay, si no la de creación. */
 export const saleDate = (order: ReportOrder) => new Date(order.scheduledFor || order.createdAt || Date.now());
 
+/** Las cifras operativas incluyen cancelaciones. Ventas y costos solo usan las ventas del Excel. */
+function dashboardMetrics(orders: ReportOrder[], sales: ReportOrder[]) {
+  const ordersByHour = Array<number>(24).fill(0);
+  const revenueByHour = Array<number>(24).fill(0);
+  const statusCounts: Record<string, number> = {};
+  let orderCount = 0, whatsappCount = 0, pointsGranted = 0, unpaidCards = 0;
+  for (const order of orders) {
+    if (isUnpaidCard(order)) {
+      unpaidCards++;
+      continue;
+    }
+    orderCount++;
+    statusCounts[order.status] = (statusCounts[order.status] || 0) + 1;
+    if (order.source === "whatsapp") whatsappCount++;
+    pointsGranted += order.pointsEarned || 0;
+    const created = order.createdAt || order.scheduledFor;
+    if (created) ordersByHour[Number(hourFormatter.format(created))]++;
+  }
+  let pickerCost = 0, chargedWithPicker = 0;
+  for (const sale of sales) {
+    revenueByHour[Number(hourFormatter.format(saleDate(sale)))] += sale.total || 0;
+    const fee = sale.picker?.deliveryFee || 0;
+    if (fee > 0) {
+      pickerCost += Math.round(fee * 100);
+      chargedWithPicker += sale.deliveryCost || 0;
+    }
+  }
+  return { orderCount, statusCounts, ordersByHour, revenueByHour, whatsappCount, pointsGranted, unpaidCards, pickerCost, chargedWithPicker };
+}
+
 export async function buildSalesReport(branchFilter: Record<string, unknown>, from: string, to: string): Promise<SalesReport> {
   const { start, end } = rangeFor(from, to);
   const orders = await Order.find({
     ...branchFilter,
     $or: [{ createdAt: { $gte: start, $lt: end } }, { scheduledFor: { $gte: start, $lt: end } }],
   })
+    .select("orderNumber createdAt scheduledFor status paymentMethod deliveryType source subtotal tax total discount deliveryCost pointsEarned picker.deliveryFee payphone.transactionId branch customerName customerEmail customerPhone")
     .sort({ createdAt: 1 })
-    .limit(MAX_ROWS)
+    .limit(MAX_ROWS + 1)
     .populate("branch", "name")
     .lean<ReportOrder[]>();
 
+  return summarizeSalesReport(orders, from, to);
+}
+
+export function summarizeSalesReport(orders: ReportOrder[], from: string, to: string): SalesReport {
+  if (orders.length > MAX_ROWS) throw new ReportTooLarge("Hay más de 20.000 pedidos. Acorta el período para consultar el reporte completo.");
+  const { start, end } = rangeFor(from, to);
   const sales = orders.filter((order) => isSaleInRange(order, start, end)).sort((a, b) => saleDate(a).getTime() - saleDate(b).getTime());
   const scheduledPending = orders.filter((order) => isPendingScheduled(order, start, end));
   const sum = (pick: (order: ReportOrder) => number) => sales.reduce((acc, order) => acc + (pick(order) || 0), 0);
@@ -89,6 +131,7 @@ export async function buildSalesReport(branchFilter: Record<string, unknown>, fr
     to,
     sales,
     scheduledPending,
+    dashboard: dashboardMetrics(orders, sales),
     totals: {
       count: sales.length,
       total,

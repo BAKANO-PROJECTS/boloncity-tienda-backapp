@@ -1,7 +1,7 @@
 import { Response } from "express";
 import { Branch } from "../models/Branch";
 import { AuthRequest } from "../types/AuthRequest";
-import { buildSalesReport } from "../services/salesReport.service";
+import { buildSalesReport, ReportTooLarge } from "../services/salesReport.service";
 import { salesWorkbook } from "../services/salesReport.workbook";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -25,9 +25,10 @@ export async function getSalesReport(req: AuthRequest, res: Response) {
   }
 
   try {
+    res.setHeader("Cache-Control", "private, no-store");
     const report = await buildSalesReport(req.branchFilter || {}, start, end);
     if (format !== "xlsx") {
-      res.json({ from: start, to: end, totals: report.totals, scheduledPending: report.scheduledPending.length });
+      res.json({ from: start, to: end, totals: report.totals, scheduledPending: report.scheduledPending.length, dashboard: report.dashboard });
       return;
     }
     const branchLabel = await branchName(req.branchFilter);
@@ -36,6 +37,10 @@ export async function getSalesReport(req: AuthRequest, res: Response) {
     res.setHeader("Content-Disposition", `attachment; filename="ventas-boloncity-${start}_${end}.xlsx"`);
     res.send(file);
   } catch (error) {
+    if (error instanceof ReportTooLarge) {
+      res.status(400).json({ message: error.message });
+      return;
+    }
     console.error("[sales-report]", error);
     res.status(500).json({ message: "No se pudo generar el reporte. Intenta de nuevo en un momento." });
   }
