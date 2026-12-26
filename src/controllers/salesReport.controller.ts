@@ -26,7 +26,7 @@ export async function getSalesReport(req: AuthRequest, res: Response) {
 
   try {
     res.setHeader("Cache-Control", "private, no-store");
-    const report = await buildSalesReport(req.branchFilter || {}, start, end);
+    const report = await buildSalesReport(req.branchFilter || {}, start, end, format === "xlsx");
     if (format !== "xlsx") {
       res.json({ from: start, to: end, totals: report.totals, scheduledPending: report.scheduledPending.length, dashboard: report.dashboard });
       return;

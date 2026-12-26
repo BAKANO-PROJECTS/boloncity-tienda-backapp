@@ -3,7 +3,8 @@ import { Request, Response } from "express";
 import { Order } from "../models/Order";
 import { Counter } from "../models/Counter";
 import { Product } from "../models/Product";
-import { extractIva, getActivePromo, getOrCreateSettings, promoDiscountCents, Setting } from "../models/Setting";
+import { getActivePromo, getOrCreateSettings, promoDiscountCents, Setting } from "../models/Setting";
+import { calculateOrderTax } from "../services/orderTax.service";
 import { confirmPayphoneTransaction, reversePayphoneTransaction } from "../services/payphone.service";
 import { createAutoUser } from "../services/auth.service";
 import { sendEmail } from "../services/resend.service";
@@ -310,6 +311,7 @@ export async function createOrder(req: Request, res: Response) {
   // elegir: pasa con carritos armados antes de que existiera la opcion. Cocina no
   // puede adivinar, asi que se frena aqui con el nombre del producto.
   let missingOption: { product: string; option: string } | null = null;
+  const settings = await getOrCreateSettings();
   const orderItems = items
     .map((item) => {
       const product = products.find((current) => String(current._id) === item.productId);
@@ -324,12 +326,13 @@ export async function createOrder(req: Request, res: Response) {
         name: product.name,
         price: branchPrice?.price ?? product.price,
         quantity: item.quantity,
+        ivaRate: settings.pricesIncludeIva && product.hasIva ? product.ivaRate || settings.ivaRate : 0,
         image: product.images[0]?.url || "",
         pointsValue: product.pointsValue || 0,
         options: chosen.options,
       };
     })
-  .filter(Boolean) as Array<{ product: any; name: string; price: number; quantity: number; image: string; pointsValue: number; options: ChosenOption[] }>;
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
   if (missingOption) {
     const { product, option } = missingOption as { product: string; option: string };
@@ -368,20 +371,9 @@ export async function createOrder(req: Request, res: Response) {
   // Los precios del catalogo YA incluyen IVA: el impuesto se desglosa hacia atras,
   // no se suma encima. `tax` es informativo (facturacion y desglose en PayPhone);
   // no altera el total que paga el cliente.
-  const settings = await getOrCreateSettings();
-
   // ─── Promoción global: % sobre el subtotal de PRODUCTOS. El envío nunca se descuenta. ───
   const activePromo = getActivePromo(settings);
   const promoCents = promoDiscountCents(dollarsToCents(subtotal), activePromo.percent);
-
-  const taxCents = settings.pricesIncludeIva
-    ? orderItems.reduce((sum, item) => {
-        const product = products.find((current) => String(current._id) === String(item.product));
-        if (!product?.hasIva) return sum;
-        const rate = product.ivaRate || settings.ivaRate;
-        return sum + extractIva(dollarsToCents(item.price * item.quantity), rate).tax;
-      }, 0)
-    : 0;
 
   // ─── Puntos: cuanto gana esta compra y canje opcional del saldo del correo ───
   // Los puntos se ganan sobre lo que el cliente realmente paga en productos (ya con promo).
@@ -401,7 +393,7 @@ export async function createOrder(req: Request, res: Response) {
     }
   }
   // El IVA informativo se ajusta en proporcion al descuento para que el desglose cuadre.
-  const finalTaxCents = discountCents > 0 && totalCents > 0 ? Math.round(taxCents * ((totalCents - discountCents) / totalCents)) : taxCents;
+  const { lines, tax } = calculateOrderTax(orderItems, totalCents, discountCents);
 
   const counter = await Counter.findByIdAndUpdate(
     { _id: "orderNumber" },
@@ -412,9 +404,9 @@ export async function createOrder(req: Request, res: Response) {
 
   const order = await Order.create({
     orderNumber,
-    items: orderItems,
+    items: lines,
     subtotal: dollarsToCents(subtotal),
-    tax: finalTaxCents,
+    tax,
     total: totalCents - discountCents,
     pointsEarned,
     pointsRedeemed,

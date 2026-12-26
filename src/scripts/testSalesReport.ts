@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import { Types } from "mongoose";
+import { Order } from "../models/Order";
+import { calculateOrderTax } from "../services/orderTax.service";
+import { salesWorkbook } from "../services/salesReport.workbook";
 import { summarizeSalesReport, isSaleInRange, rangeFor, ReportOrder } from "../services/salesReport.service";
 
 /** Regla del reporte de ventas: las programadas no son venta hasta que se entregan (facturadas). */
@@ -45,5 +50,41 @@ check("programada pendiente aparte", mixed.scheduledPending.length === 1, true);
 check("ningún pedido visible se pierde en el gráfico", sum(mixed.dashboard.ordersByHour) === 3, true);
 assert.throws(() => summarizeSalesReport(Array(20001).fill(base), "2026-12-01", "2026-12-10"), /20.000/);
 passed++;
-console.log(`salesReport: ${passed} pruebas OK`);
-process.exit(0);
+
+async function testWorkbook() {
+  const taxable = { product: new Types.ObjectId(), name: "Bolón", quantity: 2, price: 5.75, ivaRate: 15 };
+  const exempt = { product: new Types.ObjectId(), name: "Bebida", quantity: 1, price: 2, ivaRate: 0 };
+  const { lines, tax } = calculateOrderTax([taxable, exempt], 1350, 0);
+  const saved = new Order({ items: lines }).toObject().items;
+  assert.deepEqual(saved.map((item: { tax: number }) => item.tax), [150, 0]);
+  const legacy = [taxable, exempt].map(({ product, name, price, quantity }) => ({ product, name, price, quantity }));
+  const sale = { ...base, createdAt: today, subtotal: 1350, total: 1350, tax };
+  const data = summarizeSalesReport([
+    { ...sale, items: saved },
+    { ...sale, orderNumber: "ORD-2", items: legacy },
+    { ...sale, orderNumber: "ORD-3", items: legacy, tax: 120 },
+    { ...sale, orderNumber: "ORD-4", items: legacy, scheduledFor: tomorrow },
+  ], "2026-12-10", "2026-12-10");
+  data.catalogRates = new Map([[String(taxable.product), 15], [String(exempt.product), 0]]);
+  const file = new ExcelJS.Workbook();
+  await file.xlsx.load(Uint8Array.from(await salesWorkbook(data, "Todas")).buffer);
+  const products = file.getWorksheet("Productos")!;
+  assert.equal(products.rowCount, 8);
+  assert.deepEqual(products.getRow(2).values, [, "ORD-1", products.getCell("B2").value, "", "Bolón", 2, 5.75, 11.5, 10, 0.15, 1.5, "Registrado"]);
+  assert.equal(products.getCell("J3").value, 0);
+  assert.equal(products.getCell("K4").value, "Reconstruido");
+  assert.equal(products.getCell("J6").value, null);
+  assert.equal(products.getCell("D8").value, "IVA sin asignar");
+  assert.equal(products.getCell("J8").value, 1.2);
+  assert.equal(file.getWorksheet("Ventas")!.getCell("R2").value, 12);
+  assert.equal(file.getWorksheet("Resumen")!.getCell("B8").value, 4.2);
+  const discounted = calculateOrderTax([taxable, taxable, exempt], 2500, 125);
+  assert.equal(discounted.tax, 285);
+  assert.equal(discounted.lines.reduce((sum, item) => sum + item.tax, 0), discounted.tax);
+  console.log(`salesReport: ${passed} pruebas de ventas y validación del Excel OK`);
+}
+
+testWorkbook().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

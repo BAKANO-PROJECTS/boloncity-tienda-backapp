@@ -1,4 +1,5 @@
-import { Order } from "../models/Order";
+import { IOrderItem, Order } from "../models/Order";
+import { Product, IProduct } from "../models/Product";
 
 /**
  * REPORTE DE VENTAS.
@@ -26,6 +27,7 @@ export interface ReportOrder {
   source: string;
   subtotal: number;
   tax: number;
+  items?: Pick<IOrderItem, "product" | "name" | "price" | "quantity" | "ivaRate" | "tax">[];
   total: number;
   discount?: number;
   deliveryCost?: number;
@@ -43,6 +45,7 @@ export interface SalesReport {
   to: string;
   sales: ReportOrder[];
   scheduledPending: ReportOrder[];
+  catalogRates?: Map<string, number>;
   dashboard: ReturnType<typeof dashboardMetrics>;
   totals: { count: number; total: number; subtotal: number; tax: number; delivery: number; discount: number; averageTicket: number };
 }
@@ -104,19 +107,35 @@ function dashboardMetrics(orders: ReportOrder[], sales: ReportOrder[]) {
   return { orderCount, statusCounts, ordersByHour, revenueByHour, whatsappCount, pointsGranted, unpaidCards, pickerCost, chargedWithPicker };
 }
 
-export async function buildSalesReport(branchFilter: Record<string, unknown>, from: string, to: string): Promise<SalesReport> {
+export async function buildSalesReport(branchFilter: Record<string, unknown>, from: string, to: string, includeItems = false): Promise<SalesReport> {
   const { start, end } = rangeFor(from, to);
-  const orders = await Order.find({
+  const query = Order.find({
     ...branchFilter,
     $or: [{ createdAt: { $gte: start, $lt: end } }, { scheduledFor: { $gte: start, $lt: end } }],
   })
     .select("orderNumber createdAt scheduledFor status paymentMethod deliveryType source subtotal tax total discount deliveryCost pointsEarned picker.deliveryFee payphone.transactionId branch customerName customerEmail customerPhone")
     .sort({ createdAt: 1 })
     .limit(MAX_ROWS + 1)
-    .populate("branch", "name")
-    .lean<ReportOrder[]>();
+    .populate("branch", "name");
+  if (includeItems) query.select("items.product items.name items.quantity items.price items.tax items.ivaRate");
+  const orders = await query.lean<ReportOrder[]>();
 
-  return summarizeSalesReport(orders, from, to);
+  const report = summarizeSalesReport(orders, from, to);
+  if (includeItems) {
+    const legacyIds = new Set<string>();
+    for (const { items } of report.sales) {
+      if (items && items.length > 1 && items.some((item) => item.tax == null)) {
+        for (const item of items) if (item.product) legacyIds.add(String(item.product));
+      }
+    }
+    if (legacyIds.size) {
+      const products = await Product.find({ _id: { $in: [...legacyIds] } })
+        .select("hasIva ivaRate")
+        .lean<Array<Pick<IProduct, "hasIva" | "ivaRate"> & { _id: unknown }>>();
+      report.catalogRates = new Map(products.map((product) => [String(product._id), product.hasIva ? product.ivaRate : 0]));
+    }
+  }
+  return report;
 }
 
 export function summarizeSalesReport(orders: ReportOrder[], from: string, to: string): SalesReport {

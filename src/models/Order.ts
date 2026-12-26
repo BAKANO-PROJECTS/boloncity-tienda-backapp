@@ -5,6 +5,9 @@ export interface IOrderItem {
   name: string;
   price: number;
   quantity: number;
+  /** Tasa aplicada al vender y valor del IVA de toda la línea en centavos. */
+  ivaRate?: number;
+  tax?: number;
   image?: string;
   pointsValue: number;
   /** Lo que el cliente eligio en las opciones del producto (ej. Masa: Verde). */
@@ -137,6 +140,8 @@ const orderItemSchema = new Schema<IOrderItem>(
     name: { type: String, required: true },
     price: { type: Number, required: true },
     quantity: { type: Number, required: true },
+    ivaRate: Number,
+    tax: Number,
     image: { type: String, default: "" },
     pointsValue: { type: Number, default: 0 },
     options: {

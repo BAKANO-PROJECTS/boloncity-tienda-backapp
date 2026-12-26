@@ -6,7 +6,8 @@ import { Branch } from "../models/Branch";
 import { Counter } from "../models/Counter";
 import { Order } from "../models/Order";
 import { Product } from "../models/Product";
-import { extractIva, getActivePromo, getOrCreateSettings, promoDiscountCents } from "../models/Setting";
+import { getActivePromo, getOrCreateSettings, promoDiscountCents } from "../models/Setting";
+import { calculateOrderTax } from "../services/orderTax.service";
 import { WhatsAppSession } from "../models/WhatsAppSession";
 import { env, getFrontendUrl } from "../config/env";
 import { bookPickerForOrder, newClientTransactionId, reportPurchaseToMeta, sendOrderToRunfood } from "./order.controller";
@@ -483,6 +484,7 @@ async function createBotOrder(state: BotState) {
   const branchId = String(branch._id);
   const products = await Product.find({ _id: { $in: state.cart.map((item) => item.productId) } });
   const unavailable: string[] = [];
+  const settings = await getOrCreateSettings();
   const orderItems = state.cart
     .map((item) => {
       const product = products.find((current) => String(current._id) === item.productId);
@@ -496,34 +498,28 @@ async function createBotOrder(state: BotState) {
         name: product.name,
         price: branchPrice?.price ?? product.price,
         quantity: item.quantity,
+        ivaRate: settings.pricesIncludeIva && product.hasIva ? product.ivaRate || settings.ivaRate : 0,
         image: product.images[0]?.url || "",
         pointsValue: product.pointsValue || 0,
       };
     })
-    .filter(Boolean) as Array<{ product: any; name: string; price: number; quantity: number; image: string; pointsValue: number }>;
+    .filter((item): item is NonNullable<typeof item> => item !== null);
   if (unavailable.length) throw new Error(`Se nos acabó: ${unavailable.join(", ")} 😕 Dime si lo cambio por otra cosa`);
   if (!orderItems.length) throw new Error("Tu pedido está vacío 🙂 Dime qué se te antoja y lo armamos");
 
-  const settings = await getOrCreateSettings();
   const subtotalCents = Math.round(orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100);
   const promo = getActivePromo(settings);
   const promoCents = promoDiscountCents(subtotalCents, promo.percent);
-  const taxCents = settings.pricesIncludeIva
-    ? orderItems.reduce((sum, item) => {
-        const product = products.find((current) => String(current._id) === String(item.product));
-        if (!product?.hasIva) return sum;
-        return sum + extractIva(Math.round(item.price * item.quantity * 100), product.ivaRate || settings.ivaRate).tax;
-      }, 0)
-    : 0;
+  const { lines, tax } = calculateOrderTax(orderItems, subtotalCents, 0);
   const pointsEarned = calculateEarnedPoints(Math.max(0, subtotalCents - promoCents), orderItems, settings);
   const counter = await Counter.findByIdAndUpdate({ _id: "orderNumber" }, { $inc: { seq: 1 } }, { new: true, upsert: true });
   const docNumber = String(state.billingDocNumber || "").replace(/\D+/g, "");
 
   const order = await Order.create({
     orderNumber: `ORD-${String(counter.seq).padStart(5, "0")}`,
-    items: orderItems,
+    items: lines,
     subtotal: subtotalCents,
-    tax: taxCents,
+    tax,
     total: Math.max(0, subtotalCents + deliveryCostCents - promoCents),
     pointsEarned,
     promo: promoCents > 0 ? { percent: promo.percent, label: promo.label, amount: promoCents } : null,
